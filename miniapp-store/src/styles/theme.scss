@@ -1,0 +1,140 @@
+@import './tokens.scss';
+
+page {
+  background-color: var(--ds-bg-page);
+  color: var(--ds-text-primary);
+  font-family: var(--ds-font-sans);
+  font-size: 28rpx;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 统一页面安全区容器（兼容 iOS 老版本 constant() 与标准 env()） */
+.b2b-safe-page {
+  min-height: 100vh;
+  padding-bottom: calc(40rpx + constant(safe-area-inset-bottom));
+  padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
+}
+
+.ds-safe-bottom {
+  padding-bottom: constant(safe-area-inset-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* 统一卡片容器：20rpx 圆角 + 24rpx 内边距，与 H5 保持同一视觉家族 */
+.b2b-card {
+  background: var(--ds-bg-card);
+  border-radius: var(--ds-radius-lg);
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+  box-shadow: var(--ds-shadow-xs);
+  border: 1rpx solid var(--ds-border);
+}
+
+.b2b-num,
+.ds-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: var(--ds-text-primary);
+}
+
+.ds-sub {
+  font-size: 24rpx;
+  color: var(--ds-text-secondary);
+}
+
+.ds-muted {
+  font-size: 22rpx;
+  color: var(--ds-text-muted);
+}
+
+/* 主操作按钮：满足 >=44pt (88rpx) 触控高度，按压态保持边界稳定 */
+.b2b-btn-primary {
+  background: var(--ds-primary);
+  color: #FFFFFF;
+  border-radius: var(--ds-radius-pill);
+  font-weight: 600;
+  font-size: 28rpx;
+  height: var(--ds-ctrl-h-lg);
+  line-height: var(--ds-ctrl-h-lg);
+  text-align: center;
+  border: none;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.b2b-btn-primary:active {
+  background: var(--ds-primary-dark);
+}
+
+.b2b-btn-primary[disabled] {
+  opacity: 0.45;
+}
+
+.b2b-btn-outline {
+  background: var(--ds-bg-card);
+  color: var(--ds-primary);
+  border: 1.5rpx solid var(--ds-primary);
+  border-radius: var(--ds-radius-pill);
+  font-weight: 600;
+  font-size: 26rpx;
+  height: var(--ds-ctrl-h-md);
+  line-height: calc(var(--ds-ctrl-h-md) - 3rpx);
+  text-align: center;
+  transition: background-color 0.12s ease;
+}
+
+.b2b-btn-outline:active {
+  background: var(--ds-primary-light);
+}
+
+.b2b-input {
+  background: var(--ds-bg-subtle);
+  border: 1.5rpx solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  height: var(--ds-ctrl-h-md);
+  padding: 0 22rpx;
+  font-size: 27rpx;
+  color: var(--ds-text-primary);
+}
+
+.b2b-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: var(--ds-bg-card);
+  border-top: 1rpx solid var(--ds-border);
+  padding: 16rpx 24rpx calc(16rpx + constant(safe-area-inset-bottom));
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
+  box-shadow: var(--ds-dock-shadow);
+}
+
+/* 仅保留由用户操作或加载状态触发的克制微动效 */
+@keyframes b2bModalIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes b2bPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.54; }
+}
+
+.b2b-fade-in { opacity: 1; }
+.b2b-modal-in { animation: b2bModalIn 0.16s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .b2b-modal-in,
+  .sk-card {
+    animation: none !important;
+  }
+  .b2b-btn-primary,
+  .b2b-btn-outline {
+    transition: none !important;
+  }
+}

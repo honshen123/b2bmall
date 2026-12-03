@@ -1,0 +1,172 @@
+{
+  "pages": [
+    {
+      "path": "pages/home/index",
+      "style": {
+        "navigationBarTitleText": "门店订货商城",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/category/index",
+      "style": {
+        "navigationBarTitleText": "商品分类"
+      }
+    },
+    {
+      "path": "pages/cart/index",
+      "style": {
+        "navigationBarTitleText": "采购购物车",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/mine/index",
+      "style": {
+        "navigationBarTitleText": "门店中心",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/picking/list",
+      "style": {
+        "navigationBarTitleText": "总部配货清单",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/order/list",
+      "style": {
+        "navigationBarTitleText": "门店订单",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/auth/login",
+      "style": {
+        "navigationBarTitleText": "店长登录"
+      }
+    },
+    {
+      "path": "pages/store/apply",
+      "style": {
+        "navigationBarTitleText": "门店入驻申请"
+      }
+    },
+    {
+      "path": "pages/product/search",
+      "style": {
+        "navigationBarTitleText": "商品搜索"
+      }
+    },
+    {
+      "path": "pages/product/detail",
+      "style": {
+        "navigationBarTitleText": "商品详情"
+      }
+    },
+    {
+      "path": "pages/order/checkout",
+      "style": {
+        "navigationBarTitleText": "确认订货结算"
+      }
+    },
+    {
+      "path": "pages/payment/wxpay",
+      "style": {
+        "navigationBarTitleText": "微信安全支付"
+      }
+    },
+    {
+      "path": "pages/payment/proxy-pay",
+      "style": {
+        "navigationBarTitleText": "找人代付"
+      }
+    },
+    {
+      "path": "pages/order/detail",
+      "style": {
+        "navigationBarTitleText": "订单详情"
+      }
+    },
+    {
+      "path": "pages/logistics/detail",
+      "style": {
+        "navigationBarTitleText": "多包裹物流详情"
+      }
+    },
+    {
+      "path": "pages/logistics/scan",
+      "style": {
+        "navigationBarTitleText": "扫码查件与签收"
+      }
+    },
+    {
+      "path": "pages/logistics/manual-query",
+      "style": {
+        "navigationBarTitleText": "手动输入运单号"
+      }
+    },
+    {
+      "path": "pages/aftersale/apply",
+      "style": {
+        "navigationBarTitleText": "发起售后申请"
+      }
+    },
+    {
+      "path": "pages/aftersale/detail",
+      "style": {
+        "navigationBarTitleText": "售后详情与退货"
+      }
+    },
+    {
+      "path": "pages/freight/apply",
+      "style": {
+        "navigationBarTitleText": "运费补偿登记"
+      }
+    },
+    {
+      "path": "pages/address/list",
+      "style": {
+        "navigationBarTitleText": "门店收货地址"
+      }
+    },
+    {
+      "path": "pages/purchase/records",
+      "style": {
+        "navigationBarTitleText": "采购与付款记录",
+        "enablePullDownRefresh": true
+      }
+    }
+  ],
+  "tabBar": {
+    "color": "#667085",
+    "selectedColor": "#2457A7",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/category/index",
+        "text": "分类"
+      },
+      {
+        "pagePath": "pages/cart/index",
+        "text": "采购购物车"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的"
+      }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "供应链门店订货",
+    "navigationBarBackgroundColor": "#2457A7",
+    "backgroundColor": "#F4F6F9"
+  }
+}

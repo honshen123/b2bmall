@@ -1,0 +1,64 @@
+/* B2B Supply Chain HQ Picking Workbench Design System v4.0 — Unified Cross-Platform Tokens */
+:root, page {
+  /* Brand: Deep Sea Enterprise Blue (#2457A7) */
+  --ds-primary: #2457A7;
+  --ds-primary-hover: #1D498F;
+  --ds-primary-dark: #173B70;
+  --ds-primary-light: #EEF4FB;
+  --ds-primary-soft: #EEF4FB;
+  --ds-primary-tint: #EEF4FB;
+  --ds-primary-accent: #3B73C7;
+
+  /* Neutrals */
+  --ds-bg-page: #F4F6F9;
+  --ds-bg-card: #FFFFFF;
+  --ds-bg-subtle: #F7F9FC;
+  --ds-surface-muted: #EDF1F7;
+  --ds-text-primary: #172033;
+  --ds-text-secondary: #667085;
+  --ds-text-muted: #98A2B3;
+  --ds-border: #E7EBF2;
+  --ds-border-strong: #D0D7E5;
+
+  /* Semantic */
+  --ds-success: #16A36A;
+  --ds-success-bg: #ECFDF3;
+  --ds-warning: #E9A23B;
+  --ds-warning-bg: #FFF7E8;
+  --ds-danger: #DC4C4C;
+  --ds-danger-bg: #FEF2F2;
+  --ds-error: #DC4C4C;
+  --ds-error-bg: #FEF2F2;
+  --ds-info: #2457A7;
+  --ds-info-bg: #EEF4FB;
+
+  /* Typography */
+  --ds-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans GB', -apple-system, BlinkMacSystemFont, sans-serif;
+  --ds-fs-page: 20px;
+  --ds-fs-section: 16px;
+  --ds-fs-card: 15px;
+  --ds-fs-body: 14px;
+  --ds-fs-caption: 12px;
+
+  /* Spacing, Radius & Controls (4/8dp rhythm · 750rpx mobile scale) */
+  --ds-page-gutter: 24rpx;
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 20px;
+  --ds-space-6: 24px;
+  --ds-radius-sm: 8rpx;
+  --ds-radius-md: 12rpx;
+  --ds-radius-lg: 20rpx;
+  --ds-radius-pill: 999rpx;
+  --ds-ctrl-h-sm: 64rpx;
+  --ds-ctrl-h-md: 76rpx;
+  --ds-ctrl-h-lg: 88rpx;
+  --ds-btn-height: 44px;
+
+  /* Restrained Elevation */
+  --ds-shadow-xs: 0 1px 2px rgba(23, 32, 51, 0.04);
+  --ds-shadow-sm: 0 3px 10px rgba(23, 32, 51, 0.055);
+  --ds-dock-shadow: 0 -4px 16px rgba(23, 32, 51, 0.06);
+}

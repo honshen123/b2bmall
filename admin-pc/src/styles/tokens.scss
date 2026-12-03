@@ -1,0 +1,108 @@
+/* B2B Supply Chain PC ERP Design System v4.0 — Unified Cross-Platform Tokens */
+:root, page {
+  /* Brand: Deep Sea Enterprise Blue */
+  --ds-primary: #2457A7;
+  --ds-primary-hover: #1D498F;
+  --ds-primary-dark: #173B70;
+  --ds-primary-light: #EEF4FB;
+  --ds-primary-soft: #EEF4FB;
+  --ds-primary-tint: #EEF4FB;
+  --ds-primary-mid: #4F83C8;
+  --ds-primary-accent: #3B82F6;
+
+  /* Deep Navy Sidebar Tokens (PC Only) */
+  --ds-sidebar-bg: #0F1E3A;
+  --ds-sidebar-sub-bg: #0B162B;
+  --ds-sidebar-hover: rgba(255, 255, 255, 0.07);
+  --ds-sidebar-border: rgba(255, 255, 255, 0.08);
+  --ds-sidebar-text: rgba(255, 255, 255, 0.78);
+  --ds-sidebar-text-active: #FFFFFF;
+
+  /* Neutrals */
+  --ds-bg-page: #F4F6F9;
+  --ds-bg-card: #FFFFFF;
+  --ds-bg-subtle: #F7F9FC;
+  --ds-surface-muted: #EDF1F7;
+  --ds-text-primary: #172033;
+  --ds-text-secondary: #667085;
+  --ds-text-muted: #98A2B3;
+  --ds-border: #E7EBF2;
+  --ds-border-strong: #D0D7E5;
+
+  /* Semantic */
+  --ds-success: #16A36A;
+  --ds-success-bg: #ECFDF3;
+  --ds-warning: #E9A23B;
+  --ds-warning-bg: #FFF7E8;
+  --ds-danger: #DC4C4C;
+  --ds-danger-bg: #FEF2F2;
+  --ds-error: #DC4C4C;
+  --ds-error-bg: #FEF2F2;
+  --ds-info: #2457A7;
+  --ds-info-bg: #EEF4FB;
+
+  /* Typography */
+  --ds-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --ds-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ds-fs-page: 20px;
+  --ds-fs-section: 16px;
+  --ds-fs-card: 15px;
+  --ds-fs-body: 14px;
+  --ds-fs-caption: 12px;
+
+  /* Spacing, Radius & Controls (4/8dp rhythm) */
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 20px;
+  --ds-space-6: 24px;
+  --ds-radius-sm: 6px;
+  --ds-radius-md: 8px;
+  --ds-radius-lg: 12px;
+  --ds-radius-pill: 999px;
+  --ds-ctrl-h-sm: 28px;
+  --ds-ctrl-h-md: 32px;
+  --ds-ctrl-h-lg: 40px;
+  --ds-input-height: 32px;
+  --ds-btn-height: 32px;
+  --ds-table-row-height: 44px;
+
+  /* Restrained Elevation */
+  --ds-shadow-xs: 0 1px 3px rgba(23, 32, 51, 0.04);
+  --ds-shadow-sm: 0 4px 12px rgba(23, 32, 51, 0.06);
+}
+
+/* Element Plus Design System Mapping */
+:root {
+  --el-font-family: var(--ds-font-sans);
+  --el-color-primary: #2457A7;
+  --el-color-primary-dark-2: #173B70;
+  --el-color-primary-light-3: #4F83C8;
+  --el-color-primary-light-5: #7EA5DA;
+  --el-color-primary-light-7: #B2C9EB;
+  --el-color-primary-light-8: #CCDCF2;
+  --el-color-primary-light-9: #EEF4FB;
+  --el-color-success: #16A36A;
+  --el-color-warning: #E9A23B;
+  --el-color-danger: #DC4C4C;
+  --el-color-error: #DC4C4C;
+  --el-color-info: #667085;
+  --el-border-color: #E7EBF2;
+  --el-border-color-lighter: #EDF1F7;
+  --el-bg-color-page: #F4F6F9;
+  --el-text-color-primary: #172033;
+  --el-text-color-regular: #344054;
+  --el-text-color-secondary: #667085;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-component-size: 32px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 40px;
+  --el-dialog-border-radius: 12px;
+  --el-alert-border-radius-base: 8px;
+  --el-table-header-bg-color: #F7F9FC;
+  --el-table-header-text-color: #344054;
+  --el-table-row-hover-bg-color: #EEF4FB;
+  --el-table-border-color: #E7EBF2;
+}

@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>B2B 供应链商城三端统一 UI Design System 规范与改造方案</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+/* Utilitarian · Enterprise Design System Spec · compact answer-first hero · sections: audit-viz → brand-band → tokens-table → layout-responsive → components-table → issues-table → roadmap-viz · Inter + Noto Sans SC + JetBrains Mono · crisp white #FFFFFF + deep sea blue #2457A7 / AAA #173B70 · image radius 0 · emphasis numeral 1 · full-bleed band 1 · inline SVG grouped bar + roadmap timeline */
+
+:root {
+  --paper: #FFFFFF;
+  --band: #F4F6F9;
+  --ink: #172033;
+  --ink2: #344054;
+  --mute: #475467;
+  --hair: #E7EBF2;
+  --hair-strong: #D0D7E5;
+  --accent: #2457A7;
+  --accent-text: #173B70;
+  --accent-soft: #EEF4FB;
+  --accent-2: #16A36A;
+  --accent-2-text: #0F6E47;
+  --warn-text: #8A4B08;
+  --danger-text: #9B1C1C;
+  --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  padding: 56px clamp(24px, 8vw, 108px) 84px;
+}
+
+.measure { max-width: 68ch; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+code, .mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--accent-text);
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Hero — Compact Utilitarian Answer-First */
+.hero {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: end;
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.hero-main { grid-column: 1 / 9; }
+.hero-emphasis {
+  grid-column: 9 / 13;
+  text-align: right;
+  padding-left: 24px;
+  border-left: 1px solid var(--hair-strong);
+}
+
+h1 {
+  margin: 0 0 16px;
+  font-size: clamp(34px, 3.6vw, 48px);
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.deck {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink2);
+  max-width: 62ch;
+}
+
+.emphasis-num {
+  font-size: clamp(48px, 5vw, 68px);
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.emphasis-cap {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mute);
+}
+
+/* Answer-First Strip */
+.verdict-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.verdict-item {
+  border-left: 2px solid var(--accent);
+  padding-left: 14px;
+}
+
+.verdict-val {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.verdict-desc {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mute);
+}
+
+/* Sections */
+.sec {
+  margin-top: 64px;
+}
+
+h2 {
+  margin: 0 0 16px;
+  font-size: clamp(24px, 2.2vw, 30px);
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+h3 {
+  margin: 24px 0 10px;
+  font-size: 18px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+p {
+  margin: 0 0 14px;
+  color: var(--ink2);
+}
+
+ul, ol {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  color: var(--ink2);
+}
+
+li { margin-bottom: 8px; }
+
+/* Full-Bleed Band (Max 1 in report) */
+.band {
+  margin: 64px calc(-1 * clamp(24px, 8vw, 108px));
+  padding: 52px clamp(24px, 8vw, 108px);
+  background: var(--band);
+  border-top: 1px solid var(--hair-strong);
+  border-bottom: 1px solid var(--hair-strong);
+}
+
+/* Swatch Grid (Open hairlines, zero cards) */
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 24px;
+  margin-top: 24px;
+}
+
+.swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hair-strong);
+}
+
+.swatch-chip {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border: 1px solid var(--hair-strong);
+}
+
+.swatch-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.swatch-meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--mute);
+  margin-top: 2px;
+}
+
+/* Typography Specimen Strip */
+.type-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hair-strong);
+}
+
+.type-sample {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+/* Split Layout */
+.split-2 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 28px;
+  align-items: start;
+}
+
+.split-left { grid-column: 1 / 5; }
+.split-right { grid-column: 5 / 13; }
+
+/* 3-Column Open Strip */
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 20px;
+}
+
+.col-item {
+  padding-top: 16px;
+  border-top: 2px solid var(--ink);
+}
+
+.col-item.accent-top {
+  border-top-color: var(--accent);
+}
+
+/* Open Tables (Max 3 in report, zero zebra stripes, zero boxes) */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 18px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+thead th {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--ink);
+  padding: 10px 12px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  white-space: nowrap;
+}
+
+tbody td {
+  padding: 11px 12px 11px 0;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+tbody tr:last-child td {
+  border-bottom: 1px solid var(--hair-strong);
+}
+
+.t-strong { font-weight: 600; color: var(--ink); }
+.t-ok { color: var(--accent-2-text); font-weight: 600; white-space: nowrap; }
+.t-warn { color: var(--warn-text); font-weight: 600; white-space: nowrap; }
+.t-bad { color: var(--danger-text); font-weight: 600; white-space: nowrap; }
+.t-brand { color: var(--accent-text); font-weight: 600; white-space: nowrap; }
+
+/* Code block (minimal open left rule, no box) */
+pre {
+  margin: 18px 0 0;
+  padding: 4px 0 4px 18px;
+  border-left: 2px solid var(--accent);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+/* Figures & SVGs */
+figure {
+  margin: 28px 0 0;
+  padding: 0;
+}
+
+.fig-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--mute);
+  line-height: 1.5;
+}
+
+/* Pull quote */
+blockquote {
+  margin: 48px 0 0;
+  padding: 0 0 0 24px;
+  border-left: 3px solid var(--accent);
+  font-size: 22px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--ink);
+  max-width: 48ch;
+}
+
+@media (max-width: 960px) {
+  .hero-main, .hero-emphasis, .split-left, .split-right { grid-column: 1 / -1; }
+  .hero-emphasis { text-align: left; padding-left: 0; border-left: none; border-top: 1px solid var(--hair-strong); padding-top: 16px; }
+  .verdict-strip, .swatch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols-3, .type-strip { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .verdict-strip, .swatch-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main class="page">
+
+  <!-- HERO -->
+  <header class="hero">
+    <div class="hero-main">
+      <h1>三端深海蓝体系已具雏形，但存在 36 处跨端色值漂移与 7 处移动端安全区缺口</h1>
+      <p class="deck">面向 <code>admin-pc</code>、<code>h5-hq-picking</code> 与 <code>miniapp-store</code> 的企业级 UI Design System 规范与零破坏改造方案。本轮仅完成全量代码扫描、设计令牌、19 个核心组件标准与分阶段改造规划，严格保留现有 Vue 3、UniApp、Element Plus、ECharts 架构及全部 API 与业务数据结构。</p>
+    </div>
+    <div class="hero-emphasis">
+      <div class="emphasis-num">19</div>
+      <div class="emphasis-cap">跨三端统一标准化的核心公共组件<br />覆盖 11 项品牌语义色与 10 维代码审计</div>
+    </div>
+  </header>
+
+  <!-- ANSWER-FIRST METRICS -->
+  <section class="verdict-strip" aria-label="审计核心发现">
+    <div class="verdict-item">
+      <div class="verdict-val">36 处</div>
+      <div class="verdict-desc">三端业务样式中偏离目标色板的硬编码色值（PC 21、H5 6、小程序 9）</div>
+    </div>
+    <div class="verdict-item">
+      <div class="verdict-val">16 种</div>
+      <div class="verdict-desc">小程序端并存的离散圆角值（4rpx 至 999rpx），PC 与 H5 亦各有 12–13 种</div>
+    </div>
+    <div class="verdict-item">
+      <div class="verdict-val">7 页面</div>
+      <div class="verdict-desc">小程序固定底栏（含结算与支付页）缺少 <code>safe-area-inset-bottom</code> 适配</div>
+    </div>
+    <div class="verdict-item">
+      <div class="verdict-val">35 组</div>
+      <div class="verdict-desc">三端重复出现 3 次以上的样式宣言块（小程序 23、H5 11、PC 1）</div>
+    </div>
+  </section>
+
+  <!-- SECTION 1: VISUALIZED AUDIT -->
+  <section class="sec">
+    <h2>现有代码扫描揭示四类结构性视觉分裂</h2>
+    <p class="measure">对三端全部 <code>.vue</code>、<code>.scss</code> 与 <code>tokens.scss</code> 的静态扫描表明：三端虽已统一采用深海蓝 <code>#2457A7</code> 主色，但在深色梯度、画布灰底、次级文字灰、警示红橙色、控件高度、圆角阶梯及底部安全区上出现明显漂移，且三个端的 <code>--ds-font-sans</code> 均未注入英文 <code>Inter</code> 字体。</p>
+
+    <figure>
+      <div class="fig-title">小程序与 H5 的圆角和按钮高度碎片化最严重，PC 后台集中于非标硬编码色值</div>
+      <svg viewBox="0 0 680 390" width="100%" role="img" aria-label="三端 UI 一致性代码审计柱状图">
+        <!-- Legend -->
+        <rect x="190" y="10" width="12" height="12" fill="#2457A7" />
+        <text x="208" y="21" font-size="13" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">admin-pc (PC后台)</text>
+        <rect x="355" y="10" width="12" height="12" fill="#16A36A" />
+        <text x="373" y="21" font-size="13" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">h5-hq-picking (总部H5)</text>
+        <rect x="530" y="10" width="12" height="12" fill="#667085" />
+        <text x="548" y="21" font-size="13" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">miniapp-store (小程序)</text>
+
+        <!-- Gridlines (x=190 to 610, max=25 => scale=16.8 px/unit) -->
+        <line x1="190" y1="42" x2="190" y2="340" stroke="#172033" stroke-width="1" />
+        <line x1="274" y1="42" x2="274" y2="340" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="358" y1="42" x2="358" y2="340" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="442" y1="42" x2="442" y2="340" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="526" y1="42" x2="526" y2="340" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="610" y1="42" x2="610" y2="340" stroke="#E7EBF2" stroke-width="1" />
+
+        <!-- X-axis ticks -->
+        <text x="190" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">0</text>
+        <text x="274" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">5</text>
+        <text x="358" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">10</text>
+        <text x="442" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">15</text>
+        <text x="526" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">20</text>
+        <text x="610" y="362" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">25</text>
+
+        <!-- Group 1: Off-palette hardcoded colors (21, 6, 9) -->
+        <text x="178" y="83" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">非标硬编码色值数</text>
+        <rect x="190" y="54" width="352.8" height="16" fill="#2457A7" />
+        <text x="551" y="67" font-size="13" font-weight="600" fill="#173B70" font-family="JetBrains Mono, monospace">21</text>
+        <rect x="190" y="74" width="100.8" height="16" fill="#16A36A" />
+        <text x="299" y="87" font-size="13" font-weight="600" fill="#0F6E47" font-family="JetBrains Mono, monospace">6</text>
+        <rect x="190" y="94" width="151.2" height="16" fill="#667085" />
+        <text x="349" y="107" font-size="13" font-weight="600" fill="#344054" font-family="JetBrains Mono, monospace">9</text>
+
+        <!-- Group 2: Distinct border-radius values (12, 13, 16) -->
+        <text x="178" y="159" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">离散圆角规格数</text>
+        <rect x="190" y="130" width="201.6" height="16" fill="#2457A7" />
+        <text x="400" y="143" font-size="13" font-weight="600" fill="#173B70" font-family="JetBrains Mono, monospace">12</text>
+        <rect x="190" y="150" width="218.4" height="16" fill="#16A36A" />
+        <text x="417" y="163" font-size="13" font-weight="600" fill="#0F6E47" font-family="JetBrains Mono, monospace">13</text>
+        <rect x="190" y="170" width="268.8" height="16" fill="#667085" />
+        <text x="467" y="183" font-size="13" font-weight="600" fill="#344054" font-family="JetBrains Mono, monospace">16</text>
+
+        <!-- Group 3: Button + Input height variants (2, 12, 14) -->
+        <text x="178" y="235" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">按钮/输入框高度变体</text>
+        <rect x="190" y="206" width="33.6" height="16" fill="#2457A7" />
+        <text x="232" y="219" font-size="13" font-weight="600" fill="#173B70" font-family="JetBrains Mono, monospace">2</text>
+        <rect x="190" y="226" width="201.6" height="16" fill="#16A36A" />
+        <text x="400" y="239" font-size="13" font-weight="600" fill="#0F6E47" font-family="JetBrains Mono, monospace">12</text>
+        <rect x="190" y="246" width="235.2" height="16" fill="#667085" />
+        <text x="433" y="259" font-size="13" font-weight="600" fill="#344054" font-family="JetBrains Mono, monospace">14</text>
+
+        <!-- Group 4: Duplicated CSS patterns >=3 times (1, 11, 23) -->
+        <text x="178" y="311" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">高频重复 CSS 块数</text>
+        <rect x="190" y="282" width="16.8" height="16" fill="#2457A7" />
+        <text x="215" y="295" font-size="13" font-weight="600" fill="#173B70" font-family="JetBrains Mono, monospace">1</text>
+        <rect x="190" y="302" width="184.8" height="16" fill="#16A36A" />
+        <text x="383" y="315" font-size="13" font-weight="600" fill="#0F6E47" font-family="JetBrains Mono, monospace">11</text>
+        <rect x="190" y="322" width="386.4" height="16" fill="#667085" />
+        <text x="585" y="335" font-size="13" font-weight="600" fill="#344054" font-family="JetBrains Mono, monospace">23</text>
+      </svg>
+      <figcaption>统计口径：对 <code>b2bmall</code> 当前仓库三端 <code>src/</code> 下全部 <code>.vue</code> 与 <code>.scss</code> 文件静态扫描（排除 <code>tokens.scss</code> 本身），统计截至 2026-11-30。</figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 2 (FULL-BLEED BAND): BRAND VISUAL & SEMANTIC COLOR SYSTEM -->
+  <section class="band">
+    <h2>品牌视觉、色彩语义与字体数字规范</h2>
+    <p class="measure">设计体系取法 Ant Design Enterprise 的高密度表格秩序、Linear 与 Stripe Dashboard 的克制留白及清晰层次，以及 Shopify Admin 的高效率操作流，但完全基于 B2B 供应链“总部配货—双端协同—门店采购”业务语境独立构建，以深海蓝 <code>#2457A7</code> 建立可信赖的商业金融与履约心智。</p>
+
+    <div class="swatch-grid" aria-label="11项品牌核心色板">
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#2457A7;"></span>
+        <div><div class="swatch-name">Primary 品牌主色</div><div class="swatch-meta">#2457A7 · 主按钮/高亮</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#173B70;"></span>
+        <div><div class="swatch-name">Primary Dark 深蓝</div><div class="swatch-meta">#173B70 · 悬停/强调字</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#EEF4FB;"></span>
+        <div><div class="swatch-name">Primary Light 浅蓝</div><div class="swatch-meta">#EEF4FB · 选中态/底纹</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#F4F6F9;"></span>
+        <div><div class="swatch-name">Page Background</div><div class="swatch-meta">#F4F6F9 · 三端统一画布</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#FFFFFF;"></span>
+        <div><div class="swatch-name">Card Background</div><div class="swatch-meta">#FFFFFF · 表面/面板</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#172033;"></span>
+        <div><div class="swatch-name">Text Primary 主文字</div><div class="swatch-meta">#172033 · 标题/金额</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#667085;"></span>
+        <div><div class="swatch-name">Text Secondary 次文字</div><div class="swatch-meta">#667085 · 说明/副标</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#E7EBF2;"></span>
+        <div><div class="swatch-name">Border 分割边框</div><div class="swatch-meta">#E7EBF2 · 1px/1rpx 细线</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#16A36A;"></span>
+        <div><div class="swatch-name">Success 履约成功</div><div class="swatch-meta">#16A36A · 浅底 #ECFDF3</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#E9A23B;"></span>
+        <div><div class="swatch-name">Warning 待审/预警</div><div class="swatch-meta">#E9A23B · 浅底 #FFF7E8</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#DC4C4C;"></span>
+        <div><div class="swatch-name">Danger 异常/缺货</div><div class="swatch-meta">#DC4C4C · 浅底 #FEF2F2</div></div>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-chip" style="background:#0F1E3A;"></span>
+        <div><div class="swatch-name">PC Sidebar Navy</div><div class="swatch-meta">#0F1E3A · 仅 PC 侧导航</div></div>
+      </div>
+    </div>
+
+    <div class="type-strip">
+      <div>
+        <div class="type-sample">门店订货工作台</div>
+        <p style="font-size:13px; margin:0;">中文优先 <code>PingFang SC</code>、<code>Microsoft YaHei</code>；正文 PC <code>14px</code> / 移动端 <code>28rpx</code>，最小辅助字不低于 <code>12px</code>（<code>24rpx</code>）。</p>
+      </div>
+      <div>
+        <div class="type-sample num">¥12,480.00</div>
+        <p style="font-size:13px; margin:0;">英文与数字优先 <code>Inter</code>，全部金额、库存、数量强制启用 <code>font-variant-numeric: tabular-nums</code>，金额统一保留两位小数。</p>
+      </div>
+      <div>
+        <div class="type-sample num" style="color:#173B70;">SKU-2026-0891</div>
+        <p style="font-size:13px; margin:0;">业务语义强制映射：<strong>绿色</strong>（已审核/已支付/已同步/库存充足）、<strong>琥珀</strong>（待审核/待确认/低库存）、<strong>红色</strong>（已驳回/缺货/ERP 失败）、<strong>深海蓝</strong>（进行中/配货中）。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: UNIFIED DESIGN TOKENS (TABLE 1 OF 3) -->
+  <section class="sec">
+    <h2>三端统一 Design Tokens 标准与现网偏差对照</h2>
+    <p class="measure">为根治“同名不同值”与“同值不同名”问题，三端必须共享同一套 <code>--ds-*</code> 语义命名契约：PC 端采用 <code>px</code>，H5 与微信小程序采用 <code>rpx</code>（1px = 2rpx 基准，750 视觉稿），禁止在业务组件中写死裸 Hex 色值或随意发明圆角。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Token 名称</th>
+            <th>统一标准值 (PC / 移动端)</th>
+            <th>admin-pc 现状</th>
+            <th>h5-hq-picking 现状</th>
+            <th>miniapp-store 现状</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">--ds-primary-dark</td>
+            <td class="t-brand num">#173B70</td>
+            <td class="t-ok">一致 (#173B70)</td>
+            <td class="t-warn">漂移 (#183C78)</td>
+            <td class="t-warn">漂移 (#183C78)</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-primary-light</td>
+            <td class="t-brand num">#EEF4FB</td>
+            <td class="t-bad">冲突 (#4F83C8)</td>
+            <td class="t-bad">缺失该 Token</td>
+            <td class="t-bad">缺失该 Token</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-bg-page</td>
+            <td class="t-brand num">#F4F6F9</td>
+            <td class="t-warn">漂移 (#F2F5FA)</td>
+            <td class="t-ok">一致 (#F4F6F9)</td>
+            <td class="t-warn">漂移 (#F5F7FA)</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-text-secondary</td>
+            <td class="t-brand num">#667085</td>
+            <td class="t-ok">一致 (#667085)</td>
+            <td class="t-warn">漂移 (#556275)</td>
+            <td class="t-warn">漂移 (#556275)</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-border</td>
+            <td class="t-brand num">#E7EBF2</td>
+            <td class="t-ok">一致 (#E7EBF2)</td>
+            <td class="t-warn">漂移 (#E9EDF3)</td>
+            <td class="t-warn">漂移 (#EDF0F4)</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-warning / --ds-danger</td>
+            <td class="t-brand num">#E9A23B / #DC4C4C</td>
+            <td class="t-ok">一致</td>
+            <td class="t-warn">缺 --ds-danger 别名</td>
+            <td class="t-bad">漂移 (#D98218 / #DC3E42)</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-font-sans</td>
+            <td><code>'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif</code></td>
+            <td class="t-warn">缺 Inter</td>
+            <td class="t-warn">缺 Inter</td>
+            <td class="t-warn">缺 Inter</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-radius-{sm,md,lg,pill}</td>
+            <td class="num">PC: 6/8/12/999px · 移动: 8/12/20/999rpx</td>
+            <td class="t-warn">12 种离散值</td>
+            <td class="t-bad">13 种离散值</td>
+            <td class="t-bad">16 种离散值</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-ctrl-h-{sm,md,lg}</td>
+            <td class="num">PC: 28/32/40px · 移动: 64/76/88rpx</td>
+            <td class="t-warn">缺输入框高度锁定</td>
+            <td class="t-bad">8 种按钮 + 4 种输入高度</td>
+            <td class="t-bad">8 种按钮 + 6 种输入高度</td>
+          </tr>
+          <tr>
+            <td class="mono">--ds-safe-bottom</td>
+            <td><code>env(safe-area-inset-bottom)</code> + <code>constant()</code></td>
+            <td>不适用</td>
+            <td class="t-warn">缺 constant() 兜底</td>
+            <td class="t-bad">7 个底栏页缺失</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <pre>/* 下一阶段三端同步落地的标准核心令牌片段 (tokens.scss) */
+:root, page {
+  --ds-primary: #2457A7; --ds-primary-dark: #173B70; --ds-primary-light: #EEF4FB;
+  --ds-bg-page: #F4F6F9; --ds-bg-card: #FFFFFF; --ds-border: #E7EBF2;
+  --ds-text-primary: #172033; --ds-text-secondary: #667085; --ds-text-muted: #98A2B3;
+  --ds-success: #16A36A; --ds-warning: #E9A23B; --ds-danger: #DC4C4C; --ds-error: #DC4C4C;
+  --ds-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --ds-space-1: 4px; --ds-space-2: 8px; --ds-space-3: 12px; --ds-space-4: 16px; --ds-space-6: 24px;
+}</pre>
+  </section>
+
+  <!-- SECTION 4: PAGE LAYOUT & RESPONSIVE ARCHITECTURE -->
+  <section class="sec">
+    <h2>三端差异化页面布局与响应式规范</h2>
+    <p class="measure">三端共享品牌色、字体与状态语义，但绝不机械复制布局：PC 端面向长时间批处理与财务核对，追求高信息密度；H5 端面向总部业务员移动配货，追求单手高效步进与秒级同步反馈；小程序端面向门店老板采购补货，突出商品图、协议价隔离、库存与下单转化。</p>
+
+    <div class="cols-3">
+      <div class="col-item accent-top">
+        <h3>admin-pc · 企业级高密度 ERP</h3>
+        <ul>
+          <li><strong>框架结构</strong>：左侧 <code>220px</code> 深海军蓝（<code>#0F1E3A</code>）折叠导航 + 顶部 <code>56px</code> 面包屑/全局操作栏 + 主内容区（内边距 <code>20px</code>，区块间距 <code>16px</code>）。</li>
+          <li><strong>高密度列表</strong>：筛选栏单行折叠 + 表格行高 <code>44px</code>（单元格上下 <code>10px</code>）+ 右侧 <code>560–720px</code> 详情抽屉，避免频繁整页跳转。</li>
+          <li><strong>响应式断点</strong>：最小保障 <code>1280px</code>（侧栏可折叠至 <code>64px</code>），标准 <code>1440px</code>（KPI 4 列），宽屏 <code>1920px</code>（KPI 4–6 列，图表区自适应双栏）。</li>
+        </ul>
+      </div>
+      <div class="col-item">
+        <h3>h5-hq-picking · 移动优先配货工作台</h3>
+        <ul>
+          <li><strong>核心动线</strong>：顶部固定 <code>ActiveStoreBanner</code>（选店防串货锁）+ <code>DsSyncStatus</code> 乐观锁版本条（<code>vN</code>）+ 商品快速检索与 <code>DsQtyStepper</code> 数量步进 + 吸底 <code>DsBottomBar</code> 发布至门店。</li>
+          <li><strong>触控与留白</strong>：页面左右留白 <code>24rpx</code>，主按钮 <code>84–88rpx</code>，步进器统一 <code>64rpx</code>（≥ 32px 点击热区）。</li>
+          <li><strong>响应式断点</strong>：移动优先 <code>320–480px</code> 单栏；平板/桌面预览（<code>≥ 768px</code>）居中限宽 <code>1180px</code> 并自动扩展双列配货卡片。</li>
+        </ul>
+      </div>
+      <div class="col-item">
+        <h3>miniapp-store · B2B 门店采购商城</h3>
+        <ul>
+          <li><strong>商品与价格层级</strong>：<code>1:1</code> 清晰商品缩略图（<code>16rpx</code> 圆角）+ 醒目 <code>PriceDisplay</code>（已审核展示深蓝/主黑协议价，未审核严格展示零售价并隐藏批发价）+ 起订量/整箱规格标签 + 可售库存。</li>
+          <li><strong>转化闭环</strong>：5-Tab 底部导航，商品详情/购物车/确认订单/微信支付统一吸底操作栏（高度 <code>112rpx + safe-area</code>）。</li>
+          <li><strong>响应式与安全区</strong>：基于 <code>750rpx</code> 弹性栅格；所有吸底栏与滚动容器必须同时声明 <code>constant(safe-area-inset-bottom)</code> 与 <code>env(safe-area-inset-bottom)</code>。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: 19 COMPONENT VISUAL STANDARDS (TABLE 2 OF 3) -->
+  <section class="sec">
+    <h2>19 个核心公共组件视觉与交互标准</h2>
+    <p class="measure">所有公共组件遵循统一尺寸阶梯、状态语义与无障碍对比度；同时明确清理 <code>miniapp-store</code> 中与 <code>DsStatusTag</code> 功能重叠的 <code>OrderStatusTag.vue</code>，并将 PC 端图标统一至 Element Plus SVG、移动端统一至 <code>DsIcon.vue</code>（2px/1.75px 线性 SVG），清零文本符号 <code>★</code> / <code>✓</code>。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>端别</th>
+            <th>组件名</th>
+            <th>标准尺寸 / 圆角</th>
+            <th>色彩、状态与交互规范</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsPageHeader</td>
+            <td class="num">高 ≥44px · 下距 16px</td>
+            <td>主标题 <code>20px/700</code>（<code>#172033</code>）+ 副标题 <code>13px</code>（<code>#667085</code>）；右侧放置主操作按钮（<code>#2457A7</code>，每页最多 1 个主按钮）。</td>
+          </tr>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsKpiCard</td>
+            <td class="num">高 108px · 圆角 12px</td>
+            <td>纯白底 + <code>1px #E7EBF2</code> 边框；左侧 <code>36px</code> 浅底圆形图标、<code>26px</code> 等宽主指标、红/绿环比徽章；移除硬编码 <code>#1C64E8/#F59E0B/#34C38F</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsFilterBar</td>
+            <td class="num">内边距 16px · 圆角 12px</td>
+            <td>所有输入/选择器锁定 <code>32px</code> 高度、<code>6px</code> 圆角；查询主按钮 <code>#2457A7</code>、重置次按钮白底描边，超出 4 项支持收起/展开。</td>
+          </tr>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsDataTable</td>
+            <td class="num">行高 44px · 圆角 12px</td>
+            <td>表头 <code>#F7F9FC</code> 浅灰底 + <code>13px/600</code> 字重；金额与数量右对齐并启用 <code>tabular-nums</code>；悬停行 <code>#EEF4FB</code> 淡蓝反馈，底部分页右对齐。</td>
+          </tr>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsStatusTag</td>
+            <td class="num">高 22px · 圆角 6px</td>
+            <td>6px 语义圆点 + 12px 文字，仅允许 5 种语义态（<code>success</code> / <code>warning</code> / <code>danger</code> / <code>info</code> / <code>neutral</code>），浅底深字高对比度。</td>
+          </tr>
+          <tr>
+            <td class="t-brand">PC</td>
+            <td class="t-strong mono">DsDetailDrawer</td>
+            <td class="num">宽 560–720px · 头部 56px</td>
+            <td>顶部标题+状态标签固定，中部描述列表/子表格独立滚动，底部固定操作栏（右对齐取消/主提交按钮）。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsPageHeader</td>
+            <td class="num">高 88rpx · 左右 24rpx</td>
+            <td>左返回图标 + 中/左主标题 <code>34rpx/700</code> + 右侧门店切换或快捷入口，底边 <code>1rpx #E7EBF2</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsKpiCard</td>
+            <td class="num">内边距 20rpx · 圆角 16rpx</td>
+            <td>2 列等宽栅格，数值 <code>36rpx/700</code> 等宽数字，标签 <code>24rpx #667085</code>，异常态左侧 <code>4rpx</code> 警示色条。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsBottomBar</td>
+            <td class="num">内容高 112rpx + 安全区</td>
+            <td>固定吸底白底 + 顶部 <code>1rpx #E7EBF2</code>；左侧展示件数与 <code>¥0.00</code> 预估总额，右侧 <code>84rpx</code> 深海蓝胶囊主按钮。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsQtyStepper</td>
+            <td class="num">高 64rpx · 圆角 12rpx</td>
+            <td>与小程序统一高度与 <code>12rpx</code> 圆角；支持 <code>min</code>/<code>max</code>/整箱步长，禁用态 <code>0.4</code> 透明度，直接输入自动校验库存上限。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsStatusTag</td>
+            <td class="num">高 40rpx · 圆角 8rpx</td>
+            <td>与 PC/小程序共用 5 态语义色表，<code>22rpx/600</code> 字号，内边距 <code>4rpx 14rpx</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsStateBlock</td>
+            <td class="num">居中留白 64rpx · 圆角 20rpx</td>
+            <td>覆盖空状态/加载骨架/网络错误/未选店 4 态，配 <code>DsIcon</code> 线性图标与单主引导按钮（<code>76rpx</code> 高）。</td>
+          </tr>
+          <tr>
+            <td class="t-ok">H5</td>
+            <td class="t-strong mono">DsSyncStatus</td>
+            <td class="num">高 48rpx · 圆角 999rpx</td>
+            <td>展示乐观锁版本号（如 <code>已同步 v14</code>）、同步中旋转态、版本冲突琥珀/红色提示及一键重新拉取动作。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">ProductCard</td>
+            <td class="num">图 180rpx · 圆角 20rpx</td>
+            <td>统一白底 <code>1rpx #E7EBF2</code> 边框与 <code>20rpx</code> 圆角；左图右文或双列网格，严格分层：标题（最多 2 行）→ 规格/起订量 → <code>PriceDisplay</code> + 库存 → 加购步进器。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">PriceDisplay</td>
+            <td class="num">主价 34–40rpx · 角分 24rpx</td>
+            <td>强制 <code>tabular-nums</code> 与两位小数；已审核门店展示协议价 + 划线零售价，未审核门店仅展示零售价并附“认证享批发价”浅蓝徽章。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">DsQtyStepper</td>
+            <td class="num">高 64rpx · 圆角 12rpx</td>
+            <td>与 H5 完全对齐 <code>64rpx</code> 高度与 <code>12rpx</code> 圆角（消除原 66/68rpx 差异），减至 0 或起订量时给出明确轻提示。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">DsStatusTag</td>
+            <td class="num">高 40rpx · 圆角 8rpx</td>
+            <td>统一收口所有订单/售后/审核状态标签，逐步弃用冗余的 <code>OrderStatusTag.vue</code> 壳组件。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">DsOrderTimeline</td>
+            <td class="num">节点 20rpx · 连线 4rpx</td>
+            <td>已完成节点使用 <code>DsIcon</code> 勾选图标（替换原文本符号 <code>✓</code>）+ <code>#2457A7</code> 实心圆；当前节点浅蓝外环；待完成节点 <code>#D0D7E5</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">小程序</td>
+            <td class="t-strong mono">PageState</td>
+            <td class="num">居中留白 72rpx · 圆角 20rpx</td>
+            <td>统一骨架屏、空采购车、未审核拦截、请求异常 4 态；主操作按钮锁定 <code>88rpx</code> 胶囊高。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 6: EXISTING UI AUDIT ISSUE LIST (TABLE 3 OF 3) -->
+  <section class="sec">
+    <h2>现有 UI 十大检查项问题清单（基于真实代码扫描）</h2>
+    <p class="measure">以下 10 项问题均对应当前代码仓库中的真实文件与量化统计，按影响范围划分为 <strong>P0（阻断级体验/品牌冲突）</strong>、<strong>P1（显著不一致）</strong> 与 <strong>P2（维护性技术债）</strong>，作为下一阶段逐文件改造的验收基线。</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>检查项</th>
+            <th>优先级</th>
+            <th>实测问题与定位文件</th>
+            <th>改造目标</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="t-strong">1. 三端 tokens.scss</td>
+            <td class="t-bad">P0</td>
+            <td>三端存在 6 组核心色值漂移（<code>--ds-bg-page</code> 出现 3 种灰底，<code>--ds-primary-light</code> 在 PC 被误定义为 <code>#4F83C8</code>，移动端缺失 <code>Inter</code> 与 <code>--ds-danger</code>）。</td>
+            <td>三端 <code>tokens.scss</code> 对齐至统一 11 色 + <code>Inter</code> + 控件高度与圆角变量。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">2. 全局样式</td>
+            <td class="t-warn">P1</td>
+            <td><code>admin-pc/src/styles/global.scss</code> 存在 <code>!important</code> 圆角覆盖；H5 卡片圆角 <code>20rpx</code> 而小程序 <code>.b2b-card</code> 为 <code>28rpx</code>。</td>
+            <td>抽离 Element Plus 主题变量覆写，三端移动端卡片统一 <code>20rpx</code> 圆角与 <code>24rpx</code> 内边距。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">3. 公共组件</td>
+            <td class="t-warn">P1</td>
+            <td>小程序并存 <code>DsStatusTag.vue</code> 与 <code>OrderStatusTag.vue</code>；<code>DsQtyStepper</code> 在 H5（64/66rpx）与小程序（66/68rpx）规格不同。</td>
+            <td>合并状态标签至 <code>DsStatusTag</code>，统一双端步进器为 <code>64rpx / 12rpx</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">4. 重复 CSS</td>
+            <td class="t-warn">P2</td>
+            <td>小程序存在 23 组、H5 存在 11 组重复 ≥3 次的字号/颜色/布局 CSS 块（如标题 <code>27–29rpx</code>、次字 <code>21–22rpx</code>）。</td>
+            <td>沉淀原子排版类（<code>.ds-title</code>、<code>.ds-sub</code>、<code>.ds-muted</code>）至 <code>theme.scss</code>，消减重复声明。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">5. 不一致颜色</td>
+            <td class="t-bad">P0</td>
+            <td>业务代码含 36 种非标硬编码色值：<code>AdminLayout.vue</code> 残留 <code>#165DFF/#1C64E8/#2B7BFF</code>，<code>DsKpiCard.vue</code> 残留 <code>#F59E0B/#34C38F</code>，小程序残留 <code>#DC3E42</code>。</td>
+            <td>全量替换为 <code>var(--ds-*)</code> 语义变量，CI 增加硬编码色值静态门禁。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">6. 圆角与间距</td>
+            <td class="t-warn">P1</td>
+            <td>PC 12 种、H5 13 种、小程序 16 种离散圆角并存；页面外边距在 <code>20/24/28/32rpx</code> 间跳变。</td>
+            <td>收敛至 4 级圆角（<code>sm/md/lg/pill</code>）与 4/8dp 间距节奏。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">7. 按钮与输入框高度</td>
+            <td class="t-bad">P0</td>
+            <td>H5 存在 8 种按钮高度（52–86rpx）与 4 种输入框高度；小程序存在 8 种按钮高度（62–88rpx）与 6 种输入框高度。</td>
+            <td>锁定三档高度：移动端按钮/输入统一 <code>64 / 76 / 88rpx</code>，PC 统一 <code>28 / 32 / 40px</code>。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">8. 状态标签</td>
+            <td class="t-warn">P1</td>
+            <td>跨端 33 个文件使用标签，部分页面手写 <code>.status-pill</code> 浅底色（如 <code>#FFF9EB/#FFF8EB/#FFE8B3</code>）不统一。</td>
+            <td>全量收口至 <code>DsStatusTag</code> 5 态映射表，禁止页面私造状态徽章样式。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">9. 图标风格</td>
+            <td class="t-warn">P1</td>
+            <td><code>dashboard/index.vue</code> 含 <code>★/✓</code>，小程序 <code>DsOrderTimeline.vue</code>、<code>cart/index.vue</code>、<code>payment/wxpay.vue</code> 仍混用文本 <code>✓</code> 与内联 SVG。</td>
+            <td>PC 统一 Element Plus 图标，H5 与小程序全量统一 <code>DsIcon.vue</code> 线性 SVG。</td>
+          </tr>
+          <tr>
+            <td class="t-strong">10. 移动端安全区</td>
+            <td class="t-bad">P0</td>
+            <td>小程序 7 个含固定底栏页面（<code>order/checkout.vue</code>、<code>payment/wxpay.vue</code>、<code>home/index.vue</code>、<code>order/list.vue</code>、<code>aftersale/apply.vue</code>、<code>aftersale/detail.vue</code>、<code>freight/apply.vue</code>）缺失 <code>safe-area-inset-bottom</code>。</td>
+            <td>统一封装安全区混入与底栏占位类，同时支持 <code>constant()</code> 与 <code>env()</code>。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 7: PHASED IMPLEMENTATION ROADMAP -->
+  <section class="sec">
+    <h2>后续三端零破坏改造实施计划（等待指令后启动）</h2>
+    <p class="measure">改造严格遵循“<strong>先底座、再组件、后页面清理、全程零业务回归</strong>”四阶段推进。每个阶段结束均执行 <code>vue-tsc --noEmit</code> 与对应端生产构建，确保零改动 API 路径、路由表、Pinia 状态结构与后端契约。</p>
+
+    <figure>
+      <div class="fig-title">四阶段共 10 个工作日可完成三端 Design System 落地且不中断业务开发</div>
+      <svg viewBox="0 0 680 280" width="100%" role="img" aria-label="三端设计体系四阶段改造甘特图">
+        <!-- Day headers: D1..D10 (x=210 to 640, width=430 => 43px/day) -->
+        <line x1="210" y1="36" x2="640" y2="36" stroke="#172033" stroke-width="1" />
+        <line x1="210" y1="36" x2="210" y2="236" stroke="#172033" stroke-width="1" />
+        <line x1="296" y1="36" x2="296" y2="236" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="382" y1="36" x2="382" y2="236" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="468" y1="36" x2="468" y2="236" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="554" y1="36" x2="554" y2="236" stroke="#E7EBF2" stroke-width="1" />
+        <line x1="640" y1="36" x2="640" y2="236" stroke="#E7EBF2" stroke-width="1" />
+
+        <text x="253" y="24" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">D1–D2</text>
+        <text x="339" y="24" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">D3–D4</text>
+        <text x="425" y="24" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">D5–D6</text>
+        <text x="511" y="24" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">D7–D8</text>
+        <text x="597" y="24" text-anchor="middle" font-size="13" fill="#475467" font-family="JetBrains Mono, monospace">D9–D10</text>
+
+        <!-- Phase 1: D1-D2 -->
+        <text x="198" y="72" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">阶段一 · Tokens 与全局样式</text>
+        <rect x="210" y="54" width="86" height="24" fill="#2457A7" />
+        <text x="306" y="71" font-size="13" fill="#173B70" font-family="Inter, Noto Sans SC, sans-serif">对齐 3 份 tokens.scss、注入 Inter、清理主题覆写</text>
+
+        <!-- Phase 2: D3-D5 -->
+        <text x="198" y="122" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">阶段二 · 19 个公共组件升级</text>
+        <rect x="296" y="104" width="129" height="24" fill="#2457A7" />
+        <text x="435" y="121" font-size="13" fill="#173B70" font-family="Inter, Noto Sans SC, sans-serif">统一高度/圆角/5态标签，合并 OrderStatusTag</text>
+
+        <!-- Phase 3: D6-D8 -->
+        <text x="198" y="172" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">阶段三 · P0 专项修复与去重</text>
+        <rect x="425" y="154" width="129" height="24" fill="#16A36A" />
+        <text x="564" y="171" font-size="13" fill="#0F6E47" font-family="Inter, Noto Sans SC, sans-serif">补齐 7 页安全区与图标</text>
+
+        <!-- Phase 4: D9-D10 -->
+        <text x="198" y="222" text-anchor="end" font-size="14" font-weight="600" fill="#172033" font-family="Inter, Noto Sans SC, sans-serif">阶段四 · 视觉回归与构建门禁</text>
+        <rect x="554" y="204" width="86" height="24" fill="#667085" />
+        <text x="544" y="221" text-anchor="end" font-size="13" fill="#344054" font-family="Inter, Noto Sans SC, sans-serif">三端构建 + 零硬编码扫描</text>
+      </svg>
+      <figcaption>验收标准：每阶段结束后 <code>admin-pc</code>、<code>h5-hq-picking</code>、<code>miniapp-store</code> 均通过 <code>vue-tsc --noEmit</code> 与正式构建，非标硬编码色值归零，移动端固定底栏安全区覆盖率 100%。</figcaption>
+    </figure>
+
+    <div class="split-2" style="margin-top:36px;">
+      <div class="split-left">
+        <h3>零破坏红线清单</h3>
+        <p style="font-size:14px;">下一阶段进入代码实施时，必须作为 PR 必查项强制守住的四条工程红线。</p>
+      </div>
+      <div class="split-right">
+        <ul>
+          <li><strong>技术栈零替换</strong>：严格保留 Vue 3、Pinia、Element Plus、ECharts 与 UniApp，不引入 Tailwind 等冲突样式框架。</li>
+          <li><strong>契约零改动</strong>：不修改 <code>src/api/</code> 任何请求路径、入参字段（如 <code>expected_version</code>、<code>bind_ticket</code>）及响应映射。</li>
+          <li><strong>路由与状态零破坏</strong>：不改动 <code>router/</code>、<code>pages.json</code> 路径名及 Pinia Store 的核心 state/action 签名。</li>
+          <li><strong>价格隔离视觉铁律</strong>：未审核门店在 <code>ProductCard</code> 与 <code>PriceDisplay</code> 中绝不出现任何批发价样式占位或误导数字。</li>
+        </ul>
+      </div>
+    </div>
+
+    <blockquote>设计体系的价值不在于让三个端长得一模一样，而在于让总部财务、配货员与门店老板在各自最高效的交互结构里，始终感受到同一套克制、可靠、精确到分的企业级供应链秩序。</blockquote>
+  </section>
+
+</main>
+</body>
+</html>

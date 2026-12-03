@@ -1,0 +1,14 @@
+{
+  "name": "总部配货工作台 H5",
+  "appid": "",
+  "description": "B2B供应链总部工作人员专用移动端与平板端代配货H5工具",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "h5": {
+    "title": "总部配货工作台",
+    "router": {
+      "mode": "history",
+      "base": "/h5/"
+    }
+  }
+}
