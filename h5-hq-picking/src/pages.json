@@ -1,0 +1,70 @@
+{
+  "pages": [
+    {
+      "path": "pages/workbench/index",
+      "style": {
+        "navigationBarTitleText": "总部配货工作台"
+      }
+    },
+    {
+      "path": "pages/store/select",
+      "style": {
+        "navigationBarTitleText": "选择配货门店"
+      }
+    },
+    {
+      "path": "pages/auth/login",
+      "style": {
+        "navigationBarTitleText": "总部员工登录"
+      }
+    },
+    {
+      "path": "pages/picking/catalog",
+      "style": {
+        "navigationBarTitleText": "总部选品配货"
+      }
+    },
+    {
+      "path": "pages/product/detail",
+      "style": {
+        "navigationBarTitleText": "商品详情与批量加购"
+      }
+    },
+    {
+      "path": "pages/cart/index",
+      "style": {
+        "navigationBarTitleText": "门店共享购物车与提交配货"
+      }
+    },
+    {
+      "path": "pages/picking/history",
+      "style": {
+        "navigationBarTitleText": "历史配货记录与缺货替换"
+      }
+    },
+    {
+      "path": "pages/store/orders",
+      "style": {
+        "navigationBarTitleText": "门店历史订单"
+      }
+    },
+    {
+      "path": "pages/store/aftersales",
+      "style": {
+        "navigationBarTitleText": "门店售后记录"
+      }
+    },
+    {
+      "path": "pages/store/stats",
+      "style": {
+        "navigationBarTitleText": "门店采购看板"
+      }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "总部配货工作台",
+    "navigationBarBackgroundColor": "#2457A7",
+    "backgroundColor": "#F4F6F9"
+  }
+}

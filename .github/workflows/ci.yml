@@ -1,0 +1,106 @@
+name: B2B Mall CI (Node 22 LTS 3-End Builds + PHP 8.3 Audit, Unit & MySQL/Redis Integration)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend-builds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify admin-pc env guard, type-check & build
+        working-directory: admin-pc
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+        run: npm ci && npm run check:env && npm run build
+      - name: Verify h5-hq-picking env guard, type-check & build
+        working-directory: h5-hq-picking
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+          VITE_WS_URL: wss://api.b2bmall-ci.internal/ws
+        run: npm ci && npm run check:env && npm run type-check && npm run build:h5
+      - name: Verify miniapp-store env guard, type-check & build
+        working-directory: miniapp-store
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+          VITE_WS_URL: wss://api.b2bmall-ci.internal/ws
+        run: npm ci && npm run check:env && npm run type-check && npm run build:mp-weixin
+
+  backend-php83:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root_ci_password
+          MYSQL_DATABASE: b2b_mall_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot_ci_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      APP_DEBUG: 'false'
+      DATABASE_DRIVER: mysql
+      DATABASE_TYPE: mysql
+      DATABASE_HOSTNAME: 127.0.0.1
+      DATABASE_DATABASE: b2b_mall_ci
+      DATABASE_USERNAME: root
+      DATABASE_PASSWORD: root_ci_password
+      DATABASE_HOSTPORT: '3306'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: b2b_mall_ci
+      DB_USER: root
+      DB_PASS: root_ci_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+      JWT_SECRET: ci_test_jwt_secret_key_with_more_than_32_bytes_length
+      RUN_DB_INTEGRATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, redis, openssl, mbstring, curl
+      - name: PHP 8.3 Syntax Lint
+        run: find backend -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Composer Validate, Install & Audit (--locked)
+        working-directory: backend
+        run: |
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          composer audit --locked
+      - name: Prepare .env & Run MySQL 8 Migrations
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          sed -i 's/DATABASE = b2b_mall/DATABASE = b2b_mall_ci/g' .env
+          sed -i 's/PASSWORD = change_me_in_production/PASSWORD = root_ci_password/g' .env
+          sed -i 's/DB_NAME = b2b_mall/DB_NAME = b2b_mall_ci/g' .env
+          sed -i 's/DB_PASS = change_me_in_production/DB_PASS = root_ci_password/g' .env
+          php database/migrate.php
+          php database/migrate.php --status
+      - name: PHPUnit Unit Tests
+        working-directory: backend
+        run: vendor/bin/phpunit --testdox tests/Unit
+      - name: PHPUnit Real MySQL 8 & Redis Integration Tests
+        working-directory: backend
+        run: vendor/bin/phpunit --testdox tests/Integration
