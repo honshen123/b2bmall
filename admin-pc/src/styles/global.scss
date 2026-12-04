@@ -1,0 +1,218 @@
+@import './tokens.scss';
+
+html, body, #app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--ds-bg-page);
+  color: var(--ds-text-primary);
+  font-family: var(--ds-font-sans);
+  font-size: var(--ds-fs-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.b2b-num,
+.ds-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-title {
+  font-size: var(--ds-fs-section);
+  font-weight: 700;
+  color: var(--ds-text-primary);
+}
+
+.ds-sub {
+  font-size: var(--ds-fs-caption);
+  color: var(--ds-text-secondary);
+}
+
+.ds-muted {
+  font-size: var(--ds-fs-caption);
+  color: var(--ds-text-muted);
+}
+
+.page-card {
+  background: var(--ds-bg-card);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  padding: var(--ds-space-5);
+  margin-bottom: var(--ds-space-4);
+  box-shadow: var(--ds-shadow-xs);
+  min-width: 0;
+}
+
+/* 统一所有列表页筛选工具栏，与 DsFilterBar 视觉完全一致 */
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: var(--ds-space-3) var(--ds-space-4);
+  margin-bottom: var(--ds-space-4);
+  background: var(--ds-bg-subtle);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+}
+
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--ds-space-4);
+}
+
+/* 响应式 KPI 网格（适配 1920 / 1600 / 1440 / 1366 / 1280） */
+.kpi-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: var(--ds-space-4);
+}
+
+.kpi-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: var(--ds-space-4);
+}
+
+/* Element Plus 企业级 ERP 深度视觉统一 */
+.el-table {
+  --el-table-header-bg-color: var(--ds-bg-subtle);
+  --el-table-header-text-color: var(--ds-text-primary);
+  --el-table-row-hover-bg-color: var(--ds-primary-light);
+  --el-table-border-color: var(--ds-border);
+  font-size: 13px;
+}
+
+.page-card > .el-table,
+.el-tab-pane > .el-table {
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  overflow: hidden;
+}
+
+.el-table th.el-table__cell {
+  font-weight: 600;
+  height: var(--ds-table-row-height);
+}
+
+.el-table td.el-table__cell {
+  padding: 10px 0;
+}
+
+.el-tabs__item {
+  font-size: var(--ds-fs-body);
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+}
+
+.el-tabs__item.is-active {
+  font-weight: 600;
+  color: var(--ds-primary);
+}
+
+.el-tabs__nav-wrap::after {
+  background-color: var(--ds-border);
+  height: 1px;
+}
+
+.el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  background: var(--ds-bg-subtle);
+  color: var(--ds-text-secondary);
+  font-weight: 600;
+}
+
+.el-descriptions__content {
+  color: var(--ds-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.el-alert {
+  border-radius: var(--ds-radius-md);
+}
+
+.el-dialog {
+  border-radius: var(--ds-radius-lg);
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+}
+
+.el-dialog__header {
+  padding: var(--ds-space-4) var(--ds-space-5);
+  margin-right: 0;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.el-dialog__title {
+  font-size: var(--ds-fs-section);
+  font-weight: 700;
+  color: var(--ds-text-primary);
+}
+
+.el-dialog__body {
+  padding: var(--ds-space-5);
+}
+
+.el-dialog__footer {
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-4);
+  border-top: 1px solid var(--ds-border);
+}
+
+.el-drawer {
+  max-width: 92vw;
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: var(--ds-space-4) var(--ds-space-5);
+  border-bottom: 1px solid var(--ds-border);
+  font-weight: 700;
+  color: var(--ds-text-primary);
+}
+
+.el-drawer__body {
+  padding: 18px var(--ds-space-5);
+}
+
+.el-button--primary {
+  font-weight: 600;
+}
+
+/* 1366×768 与 1280×800 笔记本分辨率精细适配 */
+@media (max-width: 1366px) {
+  .page-card {
+    padding: var(--ds-space-4);
+    margin-bottom: 14px;
+  }
+  .kpi-grid-4 {
+    gap: var(--ds-space-3);
+    margin-bottom: 14px;
+  }
+  .el-table th.el-table__cell {
+    height: 40px;
+  }
+  .el-table td.el-table__cell {
+    padding: 8px 0;
+  }
+}
+
+@media (max-width: 1280px) {
+  .kpi-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .kpi-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

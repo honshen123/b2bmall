@@ -1,0 +1,48 @@
+{
+    "name": "supplychain/b2b-mall-backend",
+    "description": "B2B 门店订货商城系统后端服务 (PHP 8.3 + ThinkPHP 8 + MySQL 8 + Redis 7)",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.3.0",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-redis": "*",
+        "ext-fileinfo": "*",
+        "topthink/framework": "^8.0",
+        "topthink/think-orm": "^3.0",
+        "topthink/think-queue": "^3.0",
+        "firebase/php-jwt": "^7.0",
+        "workerman/workerman": "^4.1",
+        "guzzlehttp/guzzle": "^7.9",
+        "league/flysystem-aws-s3-v3": "^3.28"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5",
+        "friendsofphp/php-cs-fixer": "^3.60"
+    },
+    "autoload": {
+        "psr-4": {
+            "app\\": "app/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit",
+        "test:unit": "vendor/bin/phpunit --testsuite Unit",
+        "test:integration": "vendor/bin/phpunit --testsuite Integration",
+        "db:migrate": "php database/migrate.php",
+        "db:status": "php database/migrate.php --status",
+        "db:init-admin": "php database/init_admin.php",
+        "cs-fix": "vendor/bin/php-cs-fixer fix --rules=@PSR12 app/"
+    },
+    "config": {
+        "preferred-install": "dist",
+        "sort-packages": true
+    }
+}

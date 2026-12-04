@@ -1,0 +1,151 @@
+name: B2B Mall CI (Node 22 LTS 3-End Builds + PHP 8.3 Audit, MySQL 8 Migrations & Redis 7 Integration)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  frontend-builds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify admin-pc env guard, type-check & build
+        working-directory: admin-pc
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+        run: npm ci && npm run check:env && npm run build
+      - name: Verify h5-hq-picking env guard, type-check & build
+        working-directory: h5-hq-picking
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+          VITE_WS_URL: wss://api.b2bmall-ci.internal/ws
+        run: npm ci && npm run check:env && npm run type-check && npm run build:h5
+      - name: Verify miniapp-store env guard, type-check & build
+        working-directory: miniapp-store
+        env:
+          VITE_API_BASE_URL: https://api.b2bmall-ci.internal
+          VITE_WS_URL: wss://api.b2bmall-ci.internal/ws
+        run: npm ci && npm run check:env && npm run type-check && npm run build:mp-weixin
+
+  backend-php83:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root_ci_password
+          MYSQL_DATABASE: b2b_mall_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot_ci_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      APP_DEBUG: 'false'
+      DATABASE_DRIVER: mysql
+      DATABASE_TYPE: mysql
+      DATABASE_HOSTNAME: 127.0.0.1
+      DATABASE_DATABASE: b2b_mall_ci
+      DATABASE_USERNAME: root
+      DATABASE_PASSWORD: root_ci_password
+      DATABASE_HOSTPORT: '3306'
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_NAME: b2b_mall_ci
+      DB_USER: root
+      DB_PASS: root_ci_password
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+      JWT_SECRET: ci_test_jwt_secret_key_with_more_than_32_bytes_length
+      CRYPTO_APP_KEY: ci_test_aes256_gcm_key_32bytes_ok
+      RUN_DB_INTEGRATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, redis, openssl, mbstring, curl, fileinfo
+      - name: PHP 8.3 Syntax Lint
+        run: find backend -name '*.php' -not -path 'backend/vendor/*' -print0 | xargs -0 -n1 php -l
+      - name: Composer Validate, Locked Install, Production Dry-Run & Audit (--locked)
+        working-directory: backend
+        run: |
+          test -f composer.lock
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          composer install --no-dev --prefer-dist --optimize-autoloader --dry-run --no-interaction
+          composer audit --locked
+      - name: Prepare .env & Verify MySQL 8 Migrations (Fresh + Repeat + Legacy Upgrades + Partial Recovery)
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          sed -i 's/DATABASE = b2b_mall/DATABASE = b2b_mall_ci/g' .env
+          sed -i 's/PASSWORD = change_me_in_production/PASSWORD = root_ci_password/g' .env
+          sed -i 's/DB_NAME = b2b_mall/DB_NAME = b2b_mall_ci/g' .env
+          sed -i 's/DB_PASS = change_me_in_production/DB_PASS = root_ci_password/g' .env
+
+          # 1. Fresh MySQL 8 migration + repeat execution + duplicate check
+          php database/migrate.php
+          php database/migrate.php
+          php database/migrate.php --check-duplicates
+
+          # 2. Partial migration recovery (columns/indexes already exist, schema_migrations records removed)
+          php -r '$pdo=new PDO("mysql:host=127.0.0.1;port=3306;dbname=b2b_mall_ci","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); $pdo->exec("DELETE FROM schema_migrations WHERE version IN (\"003\",\"004\",\"005\",\"006\")");'
+          php database/migrate.php
+          php database/migrate.php --status
+
+          # 3. Legacy upgrade simulation (V14.4 / V14.5 / V14.6 -> V14.7) on isolated MySQL 8 database
+          php -r '
+            $pdo = new PDO("mysql:host=127.0.0.1;port=3306;charset=utf8mb4","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            foreach (["b2b_mall_upg_v144", "b2b_mall_upg_v145", "b2b_mall_upg_v146"] as $db) {
+              $pdo->exec("DROP DATABASE IF EXISTS `$db`");
+              $pdo->exec("CREATE DATABASE `$db` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+            }
+          '
+          # V14.4 (001+002+003) -> V14.7
+          DB_NAME=b2b_mall_upg_v144 DATABASE_DATABASE=b2b_mall_upg_v144 php -r '
+            require "database/migrate.php";
+          '
+          php -r '
+            $pdo=new PDO("mysql:host=127.0.0.1;port=3306;dbname=b2b_mall_upg_v144","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $pdo->exec("DELETE FROM schema_migrations WHERE version IN (\"004\",\"005\",\"006\")");
+          '
+          DB_NAME=b2b_mall_upg_v144 DATABASE_DATABASE=b2b_mall_upg_v144 php database/migrate.php
+
+          # V14.5 (001..004) -> V14.7
+          DB_NAME=b2b_mall_upg_v145 DATABASE_DATABASE=b2b_mall_upg_v145 php database/migrate.php
+          php -r '
+            $pdo=new PDO("mysql:host=127.0.0.1;port=3306;dbname=b2b_mall_upg_v145","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $pdo->exec("DELETE FROM schema_migrations WHERE version IN (\"005\",\"006\")");
+          '
+          DB_NAME=b2b_mall_upg_v145 DATABASE_DATABASE=b2b_mall_upg_v145 php database/migrate.php
+
+          # V14.6 (001..005) -> V14.7
+          DB_NAME=b2b_mall_upg_v146 DATABASE_DATABASE=b2b_mall_upg_v146 php database/migrate.php
+          php -r '
+            $pdo=new PDO("mysql:host=127.0.0.1;port=3306;dbname=b2b_mall_upg_v146","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+            $pdo->exec("DELETE FROM schema_migrations WHERE version IN (\"006\")");
+          '
+          DB_NAME=b2b_mall_upg_v146 DATABASE_DATABASE=b2b_mall_upg_v146 php database/migrate.php
+      - name: PHPUnit Unit Tests
+        working-directory: backend
+        run: vendor/bin/phpunit --testdox tests/Unit
+      - name: PHPUnit Real MySQL 8 & Redis 7 Integration Tests
+        working-directory: backend
+        run: vendor/bin/phpunit --testdox tests/Integration
