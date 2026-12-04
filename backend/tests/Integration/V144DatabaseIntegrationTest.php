@@ -39,8 +39,8 @@ class V144DatabaseIntegrationTest extends TestCase
 
         try {
             $warehouseId = (int) Db::name('warehouses')->insertGetId([
-                'warehouse_code' => 'WH-V144-' . $suffix,
-                'warehouse_name' => 'V144测试仓',
+                'code' => 'WH-V144-' . $suffix,
+                'name' => 'V144测试仓',
                 'status'         => 1,
                 'created_at'     => $now,
                 'updated_at'     => $now,
@@ -125,14 +125,14 @@ class V144DatabaseIntegrationTest extends TestCase
         try {
             $storeId = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-V144-' . $suffix,
-                'store_name' => 'V144测试门店',
+                'name' => 'V144测试门店',
                 'status'     => 1,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
             $warehouseId = (int) Db::name('warehouses')->insertGetId([
-                'warehouse_code' => 'WH-V144-O-' . $suffix,
-                'warehouse_name' => 'V144发货测试仓',
+                'code' => 'WH-V144-O-' . $suffix,
+                'name' => 'V144发货测试仓',
                 'erp_wms_co_id'  => 998877,
                 'status'         => 1,
                 'created_at'     => $now,
@@ -140,27 +140,59 @@ class V144DatabaseIntegrationTest extends TestCase
             ]);
             $cancelledId = (int) Db::name('orders')->insertGetId([
                 'order_no'     => $cancelledOrderNo,
-                'store_id'     => $storeId,
-                'warehouse_id' => $warehouseId,
+                'store_id'             => $storeId,
+                'primary_warehouse_id' => $warehouseId,
                 'status'       => 'CANCELLED',
                 'ship_status'  => 'CANCELLED',
                 'pay_status'   => 'UNPAID',
                 'total_amount' => 100.00,
-                'pay_amount'   => 100.00,
+                'payable_amount' => 100.00,
                 'created_at'   => $now,
                 'updated_at'   => $now,
             ]);
             $activeId = (int) Db::name('orders')->insertGetId([
-                'order_no'     => $activeOrderNo,
-                'store_id'     => $storeId,
-                'warehouse_id' => $warehouseId,
-                'status'       => 'PENDING_SHIP',
-                'ship_status'  => 'UNSHIPPED',
-                'pay_status'   => 'PAID',
-                'total_amount' => 200.00,
-                'pay_amount'   => 200.00,
-                'created_at'   => $now,
-                'updated_at'   => $now,
+                'order_no'             => $activeOrderNo,
+                'store_id'             => $storeId,
+                'primary_warehouse_id' => $warehouseId,
+                'status'               => 'PENDING_SHIP',
+                'order_status'         => 'PENDING_SHIP',
+                'ship_status'          => 'UNSHIPPED',
+                'pay_status'           => 'PAID',
+                'total_amount'         => 200.00,
+                'payable_amount'       => 200.00,
+                'created_at'           => $now,
+                'updated_at'           => $now,
+            ]);
+            $spuOutId = (int) Db::name('products')->insertGetId([
+                'spu_code'   => 'SPU-V144-O-' . $suffix,
+                'name'       => 'V144发货商品',
+                'status'     => 1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $skuOutId = (int) Db::name('product_skus')->insertGetId([
+                'product_id' => $spuOutId,
+                'sku_code'   => 'SKU-V144-O-' . $suffix,
+                'spec_name'  => '箱',
+                'status'     => 1,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $outerOiOut = $activeOrderNo . '-01';
+            Db::name('order_items')->insert([
+                'order_id'              => $activeId,
+                'outer_oi_id'           => $outerOiOut,
+                'store_id'              => $storeId,
+                'assigned_warehouse_id' => $warehouseId,
+                'product_id'            => $spuOutId,
+                'sku_id'                => $skuOutId,
+                'product_name'          => 'V144发货商品',
+                'sku_code'              => 'SKU-V144-O-' . $suffix,
+                'erp_sku_id'            => 'ERP-V144-OUT',
+                'qty'                   => 4,
+                'shipped_qty'           => 0,
+                'created_at'            => $now,
+                'updated_at'            => $now,
             ]);
 
             $svc = new JushuitanOutboundService();
@@ -189,9 +221,11 @@ class V144DatabaseIntegrationTest extends TestCase
 
             // 3. 空物流单号不得推进为已发货
             $r3 = $svc->applyNormalizedShipment([
-                'so_id'        => $activeOrderNo,
-                'erp_out_id'   => 'IO-EMPTY-TRK',
-                'tracking_nos' => [],
+                'so_id'         => $activeOrderNo,
+                'erp_out_id'    => 'IO-EMPTY-TRK',
+                'erp_wms_co_id' => 998877,
+                'tracking_nos'  => [],
+                'items'         => [['outer_oi_id' => $outerOiOut, 'erp_sku_id' => 'ERP-V144-OUT', 'shipped_qty' => 4]],
             ]);
             $this->assertTrue((bool) ($r3['skipped'] ?? false));
             $this->assertSame('EMPTY_TRACKING_NO', $r3['reason'] ?? '');
@@ -219,8 +253,9 @@ class V144DatabaseIntegrationTest extends TestCase
                 'erp_wms_co_id'     => 998877,
                 'tracking_nos'      => ['SF-V144-001', 'SF-V144-002'],
                 'logistics_company' => '顺丰速运',
-                'is_partial'        => false,
+                'is_all_shipped'    => true,
                 'shipped_at'        => $now,
+                'items'             => [['outer_oi_id' => $outerOiOut, 'erp_sku_id' => 'ERP-V144-OUT', 'shipped_qty' => 4]],
             ];
             $svc->applyNormalizedShipment($payload);
             $svc->applyNormalizedShipment($payload); // 重复投递
@@ -232,10 +267,18 @@ class V144DatabaseIntegrationTest extends TestCase
         } finally {
             Db::name('erp_alert_records')->whereIn('biz_no', [$cancelledOrderNo, $activeOrderNo])->delete();
             if ($activeId > 0) {
+                Db::name('order_status_logs')->where('order_id', $activeId)->delete();
                 Db::name('logistics_traces')->where('order_id', $activeId)->delete();
                 Db::name('order_package_items')->where('order_id', $activeId)->delete();
                 Db::name('order_packages')->where('order_id', $activeId)->delete();
                 Db::name('order_shipment_batches')->where('order_id', $activeId)->delete();
+                Db::name('order_items')->where('order_id', $activeId)->delete();
+            }
+            if (isset($skuOutId) && $skuOutId > 0) {
+                Db::name('product_skus')->where('id', $skuOutId)->delete();
+            }
+            if (isset($spuOutId) && $spuOutId > 0) {
+                Db::name('products')->where('id', $spuOutId)->delete();
             }
             Db::name('orders')->whereIn('id', array_filter([$cancelledId, $activeId]))->delete();
             if ($warehouseId > 0) {
@@ -264,7 +307,7 @@ class V144DatabaseIntegrationTest extends TestCase
 
             $storeId = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-LATE-' . $suffix,
-                'store_name' => 'V144延迟支付测试门店',
+                'name' => 'V144延迟支付测试门店',
                 'status'     => 1,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -276,7 +319,7 @@ class V144DatabaseIntegrationTest extends TestCase
                 'ship_status'  => 'CANCELLED',
                 'pay_status'   => 'UNPAID',
                 'total_amount' => 88.00,
-                'pay_amount'   => 88.00,
+                'payable_amount' => 88.00,
                 'created_at'   => $now,
                 'updated_at'   => $now,
             ]);

@@ -1,4 +1,4 @@
-name: B2B Mall CI (Node 22 LTS 3-End Builds + PHP 8.3 Audit, Unit & MySQL/Redis Integration)
+name: B2B Mall CI (Node 22 LTS 3-End Builds + PHP 8.3 Audit, MySQL 8 Migrations & Redis Integration)
 
 on:
   push:
@@ -88,7 +88,7 @@ jobs:
           composer validate --strict
           composer install --no-interaction --prefer-dist
           composer audit --locked
-      - name: Prepare .env & Run MySQL 8 Migrations
+      - name: Prepare .env & Verify MySQL 8 Migrations (Fresh + Repeat + Partial Recovery)
         working-directory: backend
         run: |
           cp .env.example .env
@@ -97,10 +97,13 @@ jobs:
           sed -i 's/DB_NAME = b2b_mall/DB_NAME = b2b_mall_ci/g' .env
           sed -i 's/DB_PASS = change_me_in_production/DB_PASS = root_ci_password/g' .env
           php database/migrate.php
+          php database/migrate.php
+          php -r '$pdo=new PDO("mysql:host=127.0.0.1;port=3306;dbname=b2b_mall_ci","root","root_ci_password",[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]); $pdo->exec("DELETE FROM schema_migrations WHERE version IN (\"003\",\"004\",\"005\")");'
+          php database/migrate.php
           php database/migrate.php --status
       - name: PHPUnit Unit Tests
         working-directory: backend
         run: vendor/bin/phpunit --testdox tests/Unit
-      - name: PHPUnit Real MySQL 8 & Redis Integration Tests
+      - name: PHPUnit Real MySQL 8 & Redis Integration Tests (Schema, Outbound, Multi-Package, Lock, Inventory)
         working-directory: backend
         run: vendor/bin/phpunit --testdox tests/Integration

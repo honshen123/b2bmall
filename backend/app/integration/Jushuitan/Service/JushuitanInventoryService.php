@@ -252,14 +252,30 @@ final class JushuitanInventoryService
                     ->lock(true)
                     ->find();
 
-                // 快照单调版本保护：拒绝旧 ERP 时间戳/修改时间覆盖新快照
+                // V14.6 严格库存快照版本保护：
+                // 1. 合法化 erp_modified（格式非法视作无版本）；
+                // 2. 已有版本记录拒绝被无版本快照盲目覆盖；
+                // 3. 旧版本拒绝覆盖，相同版本按幂等跳过不重复改写库存。
+                $incomingTs = (int) ($mapped['erp_ts'] ?? 0);
+                $rawMod = trim((string) ($mapped['erp_modified'] ?? ''));
+                $incomingModTs = ($rawMod !== '' && strtotime($rawMod) !== false) ? strtotime($rawMod) : 0;
+                $validIncomingMod = $incomingModTs > 0 ? date('Y-m-d H:i:s', $incomingModTs) : null;
+                $hasIncomingVersion = ($incomingTs > 0 || $incomingModTs > 0);
+
                 if ($stock) {
-                    $incomingTs = (int) ($mapped['erp_ts'] ?? 0);
                     $lastTs = (int) ($stock['erp_last_ts'] ?? 0);
-                    $incomingMod = (string) ($mapped['erp_modified'] ?? '');
-                    $lastMod = (string) ($stock['erp_last_modified'] ?? '');
-                    if (($incomingTs > 0 && $lastTs > 0 && $incomingTs < $lastTs)
-                        || ($incomingTs === 0 && $incomingMod !== '' && $lastMod !== '' && strcmp($incomingMod, $lastMod) < 0)) {
+                    $lastModRaw = trim((string) ($stock['erp_last_modified'] ?? ''));
+                    $lastModTs = ($lastModRaw !== '' && strtotime($lastModRaw) !== false) ? strtotime($lastModRaw) : 0;
+                    $hasExistingVersion = ($lastTs > 0 || $lastModTs > 0);
+
+                    if ($hasExistingVersion && !$hasIncomingVersion) {
+                        return; // 缺少版本信息严禁盲目覆盖已有新快照
+                    }
+                    if ($incomingTs > 0 && $lastTs > 0) {
+                        if ($incomingTs <= $lastTs) {
+                            return; // 旧快照拒绝，相同时间戳幂等跳过
+                        }
+                    } elseif ($incomingModTs > 0 && $lastModTs > 0 && $incomingModTs <= $lastModTs) {
                         return;
                     }
                 }
@@ -306,26 +322,29 @@ final class JushuitanInventoryService
                         'version'       => (int) ($stock['version'] ?? 1) + 1,
                         'updated_at'    => $now,
                     ];
-                    if (array_key_exists('erp_last_ts', $stock) && (int) ($mapped['erp_ts'] ?? 0) > 0) {
-                        $updateRow['erp_last_ts'] = (int) $mapped['erp_ts'];
+                    if (array_key_exists('erp_last_ts', $stock) && $incomingTs > 0) {
+                        $updateRow['erp_last_ts'] = $incomingTs;
                     }
-                    if (array_key_exists('erp_last_modified', $stock) && !empty($mapped['erp_modified'])) {
-                        $updateRow['erp_last_modified'] = (string) $mapped['erp_modified'];
+                    if (array_key_exists('erp_last_modified', $stock) && $validIncomingMod !== null) {
+                        $updateRow['erp_last_modified'] = $validIncomingMod;
                     }
                     Db::name('sku_stocks')->where('id', $stock['id'])->update($updateRow);
                 } else {
+                    // 首次插入同步完整写入 erp_last_ts 与 erp_last_modified
                     Db::name('sku_stocks')->insert([
-                        'warehouse_id'  => $warehouseId,
-                        'sku_id'        => $localSkuId,
-                        'erp_stock_qty' => $mapped['calc_allocatable_qty'],
-                        'reserved_qty'  => 0,
-                        'confirmed_qty' => 0,
-                        'available_qty' => $finalAvail,
-                        'allow_oversell'=> 0,
-                        'erp_synced_at' => $now,
-                        'version'       => 1,
-                        'created_at'    => $now,
-                        'updated_at'    => $now,
+                        'warehouse_id'      => $warehouseId,
+                        'sku_id'            => $localSkuId,
+                        'erp_stock_qty'     => $mapped['calc_allocatable_qty'],
+                        'reserved_qty'      => 0,
+                        'confirmed_qty'     => 0,
+                        'available_qty'     => $finalAvail,
+                        'allow_oversell'    => 0,
+                        'erp_synced_at'     => $now,
+                        'erp_last_ts'       => $incomingTs,
+                        'erp_last_modified' => $validIncomingMod,
+                        'version'           => 1,
+                        'created_at'        => $now,
+                        'updated_at'        => $now,
                     ]);
                 }
 

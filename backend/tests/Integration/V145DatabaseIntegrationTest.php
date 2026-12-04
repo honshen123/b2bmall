@@ -48,14 +48,14 @@ class V145DatabaseIntegrationTest extends TestCase
         try {
             $storeId = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-V145-' . $suffix,
-                'store_name' => 'V145测试门店',
+                'name' => 'V145测试门店',
                 'status'     => 1,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
             $warehouseId = (int) Db::name('warehouses')->insertGetId([
-                'warehouse_code' => 'WH-V145-' . $suffix,
-                'warehouse_name' => 'V145测试仓',
+                'code' => 'WH-V145-' . $suffix,
+                'name' => 'V145测试仓',
                 'erp_wms_co_id'  => '884422',
                 'status'         => 1,
                 'created_at'     => $now,
@@ -267,8 +267,8 @@ class V145DatabaseIntegrationTest extends TestCase
 
         try {
             $warehouseId = (int) Db::name('warehouses')->insertGetId([
-                'warehouse_code' => 'WH-INV145-' . $suffix,
-                'warehouse_name' => 'V145库存测试仓',
+                'code' => 'WH-INV145-' . $suffix,
+                'name' => 'V145库存测试仓',
                 'status'         => 1,
                 'created_at'     => $now,
                 'updated_at'     => $now,
@@ -331,14 +331,14 @@ class V145DatabaseIntegrationTest extends TestCase
         try {
             $storeA = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-A-' . $suffix,
-                'store_name' => '门店A',
+                'name' => '门店A',
                 'status'     => 1,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
             $storeB = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-B-' . $suffix,
-                'store_name' => '门店B',
+                'name' => '门店B',
                 'status'     => 1,
                 'created_at' => $now,
                 'updated_at' => $now,

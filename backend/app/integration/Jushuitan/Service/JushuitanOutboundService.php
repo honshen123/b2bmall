@@ -12,15 +12,16 @@ use think\facade\Db;
 use Throwable;
 
 /**
- * 聚水潭出库发货、多包裹物流同步与主动对账补偿服务（V14.5 并发安全与幂等版）
+ * 聚水潭出库发货、多包裹商品明细关联与主动对账补偿服务（V14.6 生产级并发安全与幂等版）
  *
- * 核心保障：
- * 1. 所有订单状态读取与判断全部在 Db::transaction + orders.lock(true) 内部执行，彻底消除事务外脏读竞态；
- * 2. 固定加锁顺序：orders -> order_items (id ASC) -> order_shipment_batches -> order_packages，并对 1213/1205 死锁/锁等待进行有限次数重试；
- * 3. 强状态机校验：CANCELLED/REFUNDED/CLOSED 终态拒绝出库，RECEIVED/COMPLETED/PARTIAL_RECEIVED 拒绝回退，未支付/非法状态拒绝流转；
- * 4. 严格明细关联：基于 order_items.outer_oi_id（或校验归属的 erp_sku_id/sku_code）绑定，严禁将 ERP 内部 oi_id 强转为本地主键、严禁 sku_id=0 兜底、严禁 qty<=0 或超额发货；
- * 5. 多包裹与多批次幂等：以 (order_id, erp_io_id) 唯一约束定位批次，以 (shipment_batch_id, tracking_no) 唯一约束定位包裹，处理并发 1062 冲突并防止重复累加发货数；
- * 6. 履约方式区分：支持 LOGISTICS（缺单号记录 PENDING_TRACKING 不推进已发货，支持后续补录与更新）、SELF_PICKUP、NO_LOGISTICS。
+ * V14.6 核心加固：
+ * 1. 普通商品订单严禁在缺少有效商品明细时推进为 SHIPPED/PARTIAL_SHIPPED：
+ *    优先调用 /open/orders/out/simple/query 补齐明细，无法补齐时落 PENDING_VERIFY 批次并告警；
+ * 2. 彻底修复多包裹商品明细关联：支持 packages[] 每个包裹独立保存 erp_package_id 与 order_package_items；
+ *    重复回调核对已有包裹明细数量一致才幂等返回，数量冲突则抛出异常并告警（绝不静默 continue）；
+ * 3. 全部发货状态严格依据全订单所有 order_items 的累计 shipped_qty >= (qty - refunded_qty) 判定，不轻信报文标志；
+ * 4. 所有订单读取与状态机判定在 Db::transaction + orders.lock(true) 内部完成，固定锁顺序并支持 1213/1205 死锁重试；
+ * 5. 数据库唯一约束 uk_order_erp_io / uk_batch_tracking / uk_batch_erp_pkg / uk_pkg_order_item 与 1062 冲突重查兜底。
  */
 final class JushuitanOutboundService
 {
@@ -35,7 +36,7 @@ final class JushuitanOutboundService
     }
 
     /**
-     * 将标准化出库发货数据幂等写入履约模型（含行锁、死锁重试与强状态机保护）
+     * 将标准化出库发货数据幂等写入履约模型（含行锁、死锁重试、明细核实与多包裹绑定）
      */
     public function applyNormalizedShipment(array $shipment, int $integrationId = 0): array
     {
@@ -51,13 +52,20 @@ final class JushuitanOutboundService
             throw new RuntimeException("出库单唯一标识 erp_out_id(io_id) 不能为空 (so_id={$soId})");
         }
 
-        $trackingNos = array_values(array_unique(array_filter(array_map('trim', (array) ($shipment['tracking_nos'] ?? [])))));
+        // 若未提供商品明细且非主动查单来源，尝试在事务外通过官方查询接口补齐（失败不阻塞，由事务内进入 PENDING_VERIFY）
+        if (!$this->hasAnyShipmentItems($shipment) && (($shipment['method'] ?? '') !== 'out.simple.query') && !empty($shipment['allow_erp_backfill'])) {
+            $backfilled = $this->tryBackfillItemsFromErp($soId, $erpOutId);
+            if (!empty($backfilled)) {
+                $shipment['items'] = $backfilled;
+                $shipment['has_items'] = true;
+            }
+        }
+
         $shippedAt = (string) (($shipment['shipped_at'] ?? '') ?: $now);
 
         return $this->runWithDeadlockRetry(function () use (
             $soId,
             $erpOutId,
-            $trackingNos,
             $shippedAt,
             $shipment,
             $integrationId,
@@ -66,13 +74,12 @@ final class JushuitanOutboundService
             return Db::transaction(function () use (
                 $soId,
                 $erpOutId,
-                $trackingNos,
                 $shippedAt,
                 $shipment,
                 $integrationId,
                 $now
             ): array {
-                // 1. 事务内行锁读取最新订单，彻底杜绝事务外读取旧状态引发的并发竞态
+                // 1. 事务内行锁读取最新订单，彻底杜绝事务外脏读竞态
                 $order = Db::name('orders')
                     ->where('order_no', $soId)
                     ->lock(true)
@@ -91,7 +98,7 @@ final class JushuitanOutboundService
                         'OUTBOUND_TERMINAL_ORDER_CONFLICT',
                         $soId,
                         "终态订单({$curStatus})收到ERP出库消息，已拒绝推进发货",
-                        ['erp_out_id' => $erpOutId, 'order_status' => $curStatus, 'shipment' => $shipment],
+                        ['erp_out_id' => $erpOutId, 'order_status' => $curStatus],
                         $now
                     );
                     return [
@@ -138,7 +145,7 @@ final class JushuitanOutboundService
                     ];
                 }
 
-                // 3. 确定履约方式（优先采用订单/报文中的自提或无需物流标记）
+                // 3. 履约方式识别
                 $orderFulfillment = strtoupper(trim((string) ($order['fulfillment_type'] ?? '')));
                 $payloadFulfillment = strtoupper(trim((string) ($shipment['fulfillment_type'] ?? JushuitanOutboundMapper::FULFILLMENT_LOGISTICS)));
                 $fulfillmentType = in_array($orderFulfillment, [JushuitanOutboundMapper::FULFILLMENT_SELF_PICKUP, JushuitanOutboundMapper::FULFILLMENT_NO_LOGISTICS], true)
@@ -148,14 +155,24 @@ final class JushuitanOutboundService
 
                 // 4. 校验仓库映射（严禁回退 1 号仓）
                 $warehouseId = $this->resolveWarehouseId($integrationId, (int) ($shipment['erp_wms_co_id'] ?? 0), $soId);
-                $logistics = $this->resolveLogisticsMapping(
+                $defaultLogistics = $this->resolveLogisticsMapping(
                     (string) ($shipment['erp_lc_id'] ?? ''),
                     (string) ($shipment['logistics_company'] ?? '')
                 );
 
-                // 5. 普通物流单号为空：记录待补录单号批次并告警，绝不推进订单为已发货
+                // 5. 锁定订单商品明细（固定按 id ASC，防死锁）
+                $orderItems = Db::name('order_items')
+                    ->where('order_id', $orderId)
+                    ->order('id', 'asc')
+                    ->lock(true)
+                    ->select()
+                    ->toArray();
+
                 $batchNo = 'JST_OUT_' . $erpOutId;
-                if ($requiresTracking && empty($trackingNos)) {
+
+                // 6. 普通商品订单缺少有效出库明细：严禁默认全部发货！登记 PENDING_VERIFY 并告警
+                $hasItems = $this->hasAnyShipmentItems($shipment);
+                if (!empty($orderItems) && !$hasItems) {
                     $batchId = $this->upsertShipmentBatch(
                         $orderId,
                         $soId,
@@ -164,8 +181,52 @@ final class JushuitanOutboundService
                         $fulfillmentType,
                         $batchNo,
                         $erpOutId,
-                        $logistics,
+                        $defaultLogistics,
+                        'PENDING_VERIFY',
+                        'PENDING_VERIFY',
+                        $shippedAt,
+                        $now
+                    );
+                    if (array_key_exists('outbound_verify_status', $order)) {
+                        Db::name('orders')->where('id', $orderId)->update([
+                            'outbound_verify_status' => 'PENDING_VERIFY',
+                            'updated_at'             => $now,
+                        ]);
+                    }
+                    $this->recordOutboundAlert(
+                        'OUTBOUND_MISSING_ITEMS_PENDING_VERIFY',
+                        $soId,
+                        'ERP出库回调缺少商品明细，已置为待核实(PENDING_VERIFY)，未推进订单为已发货',
+                        ['erp_out_id' => $erpOutId, 'batch_id' => $batchId],
+                        $now
+                    );
+                    return [
+                        'order_id'               => $orderId,
+                        'order_no'               => $soId,
+                        'batch_id'               => $batchId,
+                        'order_status'           => $curStatus,
+                        'outbound_verify_status' => 'PENDING_VERIFY',
+                        'skipped'                => true,
+                        'reason'                 => 'MISSING_ITEMS_PENDING_VERIFY',
+                    ];
+                }
+
+                // 7. 组装标准化多包裹列表（每个包裹携带独立 erp_package_id、tracking_no 与 items）
+                $normalizedPackages = $this->buildPackagePlan($shipment, $erpOutId, $fulfillmentType, $requiresTracking, $defaultLogistics);
+
+                // 普通物流无任何有效物流单号：登记 PENDING_TRACKING 批次，不推进订单为已发货
+                if ($requiresTracking && empty($normalizedPackages)) {
+                    $batchId = $this->upsertShipmentBatch(
+                        $orderId,
+                        $soId,
+                        $storeId,
+                        $warehouseId,
+                        $fulfillmentType,
+                        $batchNo,
+                        $erpOutId,
+                        $defaultLogistics,
                         'PENDING_TRACKING',
+                        'VERIFIED',
                         $shippedAt,
                         $now
                     );
@@ -186,15 +247,7 @@ final class JushuitanOutboundService
                     ];
                 }
 
-                // 6. 锁定订单商品明细（按 id ASC 固定顺序，防死锁）
-                $orderItems = Db::name('order_items')
-                    ->where('order_id', $orderId)
-                    ->order('id', 'asc')
-                    ->lock(true)
-                    ->select()
-                    ->toArray();
-
-                // 7. 幂等创建或命中稳定 ERP 出库批次（处理 uk_order_erp_io 并发插入冲突）
+                // 8. 幂等创建或命中稳定 ERP 出库批次
                 $batchId = $this->upsertShipmentBatch(
                     $orderId,
                     $soId,
@@ -203,8 +256,9 @@ final class JushuitanOutboundService
                     $fulfillmentType,
                     $batchNo,
                     $erpOutId,
-                    $logistics,
+                    $defaultLogistics,
                     'SHIPPED',
+                    'VERIFIED',
                     $shippedAt,
                     $now
                 );
@@ -213,13 +267,7 @@ final class JushuitanOutboundService
                 $updatedTrackingCount = 0;
                 $idempotentHitCount = 0;
 
-                if (!$requiresTracking && empty($trackingNos)) {
-                    // 自提 / 无需物流：生成稳定虚拟包裹记录以便前端/小程序展示完整履约轨迹
-                    $virtualTracking = ($fulfillmentType === JushuitanOutboundMapper::FULFILLMENT_SELF_PICKUP ? 'PICKUP_' : 'NOLOG_') . $erpOutId;
-                    $trackingNos = [$virtualTracking];
-                }
-
-                // 8. 在当前出库批次范围内处理多包裹、单号更新及并发幂等
+                // 9. 处理同批次单包裹改单号场景 vs 多包裹逐包裹落库与明细强校验
                 $existingBatchPkgs = Db::name('order_packages')
                     ->where('shipment_batch_id', $batchId)
                     ->order('id', 'asc')
@@ -230,41 +278,72 @@ final class JushuitanOutboundService
                 if (
                     $requiresTracking
                     && count($existingBatchPkgs) === 1
-                    && count($trackingNos) === 1
-                    && (string) $existingBatchPkgs[0]['tracking_no'] !== $trackingNos[0]
+                    && count($normalizedPackages) === 1
+                    && (string) $existingBatchPkgs[0]['tracking_no'] !== $normalizedPackages[0]['tracking_no']
+                    && (
+                        empty($normalizedPackages[0]['erp_package_id'])
+                        || empty($existingBatchPkgs[0]['erp_package_id'])
+                        || (string) $existingBatchPkgs[0]['erp_package_id'] === $normalizedPackages[0]['erp_package_id']
+                    )
                 ) {
                     $pkgId = (int) $existingBatchPkgs[0]['id'];
                     $oldNo = (string) $existingBatchPkgs[0]['tracking_no'];
+                    $newPkg = $normalizedPackages[0];
+                    $pkgLogistics = $newPkg['logistics'];
+
+                    // 若同时携带商品明细，必须核对与原包裹明细一致（不重复累加，冲突则拒绝）
+                    if (!empty($newPkg['items'])) {
+                        $this->verifyExistingPackageItemsConsistent($orderId, $pkgId, $orderItems, $newPkg['items'], $soId, $erpOutId, $now);
+                    }
+
                     Db::name('order_packages')->where('id', $pkgId)->update([
-                        'logistics_code'    => $logistics['logistics_code'],
-                        'logistics_company' => $logistics['logistics_company'],
-                        'tracking_no'       => $trackingNos[0],
+                        'logistics_code'    => $pkgLogistics['logistics_code'],
+                        'logistics_company' => $pkgLogistics['logistics_company'],
+                        'tracking_no'       => $newPkg['tracking_no'],
                         'updated_at'        => $now,
                     ]);
                     $this->insertTraceIdempotent(
                         $pkgId,
                         $orderId,
                         $storeId,
-                        $logistics['logistics_code'],
-                        $trackingNos[0],
+                        $pkgLogistics['logistics_code'],
+                        $newPkg['tracking_no'],
                         $now,
                         'TRACKING_UPDATED',
-                        "ERP更新物流单号：{$oldNo} -> {$trackingNos[0]}",
-                        sha1($pkgId . '|TRACKING_UPDATED|' . $trackingNos[0])
+                        "ERP更新物流单号：{$oldNo} -> {$newPkg['tracking_no']}",
+                        sha1($pkgId . '|TRACKING_UPDATED|' . $newPkg['tracking_no'])
                     );
                     $packageIds[] = $pkgId;
                     $updatedTrackingCount++;
                 } else {
-                    foreach ($trackingNos as $idx => $tNo) {
-                        // 严格按 (shipment_batch_id, tracking_no) 查找，杜绝不同批次同单号互相覆盖
-                        $pkg = Db::name('order_packages')
-                            ->where('shipment_batch_id', $batchId)
-                            ->where('tracking_no', $tNo)
-                            ->lock(true)
-                            ->find();
+                    foreach ($normalizedPackages as $idx => $pkgPlan) {
+                        $tNo = $pkgPlan['tracking_no'];
+                        $erpPkgId = $pkgPlan['erp_package_id'];
+                        $pkgLogistics = $pkgPlan['logistics'];
+
+                        // 优先按 (shipment_batch_id, erp_package_id) 查重，其次按 (shipment_batch_id, tracking_no)
+                        $pkg = null;
+                        if ($erpPkgId !== '') {
+                            $pkg = Db::name('order_packages')
+                                ->where('shipment_batch_id', $batchId)
+                                ->where('erp_package_id', $erpPkgId)
+                                ->lock(true)
+                                ->find();
+                        }
+                        if (!$pkg) {
+                            $pkg = Db::name('order_packages')
+                                ->where('shipment_batch_id', $batchId)
+                                ->where('tracking_no', $tNo)
+                                ->lock(true)
+                                ->find();
+                        }
 
                         if ($pkg) {
                             $pkgId = (int) $pkg['id'];
+                            // 重复回调必须核对包裹明细一致性，数量冲突严禁静默忽略
+                            if (!empty($pkgPlan['items'])) {
+                                $this->verifyExistingPackageItemsConsistent($orderId, $pkgId, $orderItems, $pkgPlan['items'], $soId, $erpOutId, $now);
+                            }
                             $idempotentHitCount++;
                         } else {
                             $pkgId = $this->insertPackageIdempotent(
@@ -272,9 +351,10 @@ final class JushuitanOutboundService
                                 $soId,
                                 $storeId,
                                 $batchId,
+                                $erpPkgId,
                                 $warehouseId,
                                 $idx,
-                                $logistics,
+                                $pkgLogistics,
                                 $tNo,
                                 $shippedAt,
                                 $now,
@@ -282,8 +362,8 @@ final class JushuitanOutboundService
                             );
 
                             if ($isNewPkg) {
-                                // 多包裹时仅在首包裹或明细绑定时写入，严禁重复累加 order_items.shipped_qty
-                                if ($idx === 0 && !empty($shipment['items'])) {
+                                // 每个包裹独立绑定其所属商品明细，彻底修复多包裹漏绑问题
+                                if (!empty($pkgPlan['items'])) {
                                     $this->bindPackageItemsStrict(
                                         $orderId,
                                         $storeId,
@@ -291,7 +371,7 @@ final class JushuitanOutboundService
                                         $batchId,
                                         $pkgId,
                                         $orderItems,
-                                        (array) $shipment['items'],
+                                        $pkgPlan['items'],
                                         $soId,
                                         $erpOutId,
                                         $now
@@ -299,7 +379,7 @@ final class JushuitanOutboundService
                                 }
 
                                 $desc = $requiresTracking
-                                    ? sprintf('仓库已出库发货，承运商：%s，单号：%s', $logistics['logistics_company'], $tNo)
+                                    ? sprintf('仓库已出库发货，承运商：%s，单号：%s', $pkgLogistics['logistics_company'], $tNo)
                                     : ($fulfillmentType === JushuitanOutboundMapper::FULFILLMENT_SELF_PICKUP
                                         ? '订单已备货完成，等待门店自提'
                                         : '订单已按无需物流方式完成履约出库');
@@ -308,7 +388,7 @@ final class JushuitanOutboundService
                                     $pkgId,
                                     $orderId,
                                     $storeId,
-                                    $logistics['logistics_code'],
+                                    $pkgLogistics['logistics_code'],
                                     $tNo,
                                     $shippedAt,
                                     'SHIPPED',
@@ -316,6 +396,9 @@ final class JushuitanOutboundService
                                     sha1($pkgId . '|SHIPPED|' . $tNo . '|' . $shippedAt)
                                 );
                             } else {
+                                if (!empty($pkgPlan['items'])) {
+                                    $this->verifyExistingPackageItemsConsistent($orderId, $pkgId, $orderItems, $pkgPlan['items'], $soId, $erpOutId, $now);
+                                }
                                 $idempotentHitCount++;
                             }
                         }
@@ -324,18 +407,21 @@ final class JushuitanOutboundService
                     }
                 }
 
-                // 9. 更新批次包裹数与主订单状态（同步 status 与 order_status）
+                // 10. 汇总本批次包裹数与总发货数量
                 $batchPkgCount = (int) Db::name('order_packages')->where('shipment_batch_id', $batchId)->count();
+                $batchTotalQty = (int) Db::name('order_package_items')->where('shipment_batch_id', $batchId)->sum('qty');
                 Db::name('order_shipment_batches')->where('id', $batchId)->update([
                     'package_count' => $batchPkgCount,
+                    'total_qty'     => $batchTotalQty,
                     'batch_status'  => 'SHIPPED',
                     'ship_status'   => 'SHIPPED',
+                    'verify_status' => 'VERIFIED',
                     'updated_at'    => $now,
                 ]);
 
-                // 依据实际明细发货累计判断是否全部发货（若存在明细则结合报文 is_all_shipped 综合判定）
-                $isAllShipped = (bool) ($shipment['is_all_shipped'] ?? true);
-                if (!empty($orderItems) && !empty($shipment['items'])) {
+                // 11. 严格依据全订单明细累计 shipped_qty 判定是否全部发货（绝不轻信报文标志）
+                $isAllShipped = false;
+                if (!empty($orderItems)) {
                     $allItemsSatisfied = true;
                     foreach ($orderItems as $oi) {
                         $allowable = max(0, (int) $oi['qty'] - (int) ($oi['refunded_qty'] ?? 0));
@@ -344,11 +430,17 @@ final class JushuitanOutboundService
                             break;
                         }
                     }
-                    $isAllShipped = $isAllShipped && $allItemsSatisfied;
+                    $isAllShipped = $allItemsSatisfied;
+                } elseif (!$requiresTracking) {
+                    // 无明细的纯虚拟/自提履约单（测试或无商品行场景）仅允许非物流履约按标志推进
+                    $isAllShipped = (bool) ($shipment['is_all_shipped'] ?? true);
                 }
 
                 $nextStatus = $this->mapper->resolveNextOrderStatus($curStatus, $isAllShipped);
                 $orderUpdate = ['updated_at' => $now];
+                if (array_key_exists('outbound_verify_status', $order)) {
+                    $orderUpdate['outbound_verify_status'] = 'VERIFIED';
+                }
                 if ($nextStatus !== $curStatus) {
                     $orderUpdate['status'] = $nextStatus;
                     $orderUpdate['order_status'] = $nextStatus;
@@ -375,7 +467,7 @@ final class JushuitanOutboundService
                         'action'        => 'ERP_OUTBOUND_SHIP',
                         'operator_type' => 'ERP',
                         'operator_id'   => 0,
-                        'remark'        => sprintf('聚水潭出库单(%s)同步发货，履约方式:%s', $erpOutId, $fulfillmentType),
+                        'remark'        => sprintf('聚水潭出库单(%s)同步发货，履约方式:%s，包裹数:%d', $erpOutId, $fulfillmentType, count($packageIds)),
                         'created_at'    => $now,
                     ]);
                 }
@@ -388,7 +480,7 @@ final class JushuitanOutboundService
                     'package_ids'            => $packageIds,
                     'fulfillment_type'       => $fulfillmentType,
                     'updated_tracking_count' => $updatedTrackingCount,
-                    'idempotent'             => $idempotentHitCount > 0 && $idempotentHitCount === count($trackingNos) && $updatedTrackingCount === 0,
+                    'idempotent'             => $idempotentHitCount > 0 && $idempotentHitCount === count($normalizedPackages) && $updatedTrackingCount === 0,
                 ];
             });
         });
@@ -440,6 +532,120 @@ final class JushuitanOutboundService
         return ['env' => $envNorm, 'processed' => $processed];
     }
 
+    private function hasAnyShipmentItems(array $shipment): bool
+    {
+        if (!empty($shipment['items']) && is_array($shipment['items'])) {
+            return true;
+        }
+        if (!empty($shipment['packages']) && is_array($shipment['packages'])) {
+            foreach ($shipment['packages'] as $pkg) {
+                if (is_array($pkg) && !empty($pkg['items']) && is_array($pkg['items'])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 尝试通过聚水潭销售出库查询接口补齐缺失商品明细
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function tryBackfillItemsFromErp(string $soId, string $erpOutId): array
+    {
+        try {
+            $resp = $this->client->post(
+                self::PATH_OUTBOUND_SIMPLE_QUERY,
+                [
+                    'so_ids'     => [$soId],
+                    'page_index' => 1,
+                    'page_size'  => 10,
+                ],
+                'OUTBOUND',
+                'BACKFILL_' . $soId
+            );
+            if (!$resp->isSuccess() || !is_array($resp->data)) {
+                return [];
+            }
+            $datas = is_array($resp->data['datas'] ?? null) ? $resp->data['datas'] : [];
+            foreach ($datas as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                if ((string) ($row['io_id'] ?? '') === $erpOutId && !empty($row['items']) && is_array($row['items'])) {
+                    $normalized = $this->mapper->mapToNormalizedShipment($row, 'out.simple.query');
+                    return (array) ($normalized['items'] ?? []);
+                }
+            }
+        } catch (Throwable) {
+            // 补齐失败不抛错，由主流程进入 PENDING_VERIFY
+        }
+        return [];
+    }
+
+    /**
+     * 组装每个包裹的标准化落库计划（保证多包裹时每个包裹都携带各自明细）
+     *
+     * @return array<int, array{erp_package_id:string, tracking_no:string, logistics:array{logistics_code:string, logistics_company:string}, items:array}>
+     */
+    private function buildPackagePlan(
+        array $shipment,
+        string $erpOutId,
+        string $fulfillmentType,
+        bool $requiresTracking,
+        array $defaultLogistics
+    ): array {
+        $plans = [];
+        $rawPackages = is_array($shipment['packages'] ?? null) ? $shipment['packages'] : [];
+
+        if (!empty($rawPackages)) {
+            foreach ($rawPackages as $idx => $rp) {
+                if (!is_array($rp)) {
+                    continue;
+                }
+                $tNo = trim((string) ($rp['tracking_no'] ?? ''));
+                if ($requiresTracking && $tNo === '') {
+                    continue;
+                }
+                if (!$requiresTracking && $tNo === '') {
+                    $tNo = ($fulfillmentType === JushuitanOutboundMapper::FULFILLMENT_SELF_PICKUP ? 'PICKUP_' : 'NOLOG_') . $erpOutId . '_' . ($idx + 1);
+                }
+                $erpPkgId = trim((string) ($rp['erp_package_id'] ?? ''));
+                if ($erpPkgId === '') {
+                    $erpPkgId = sprintf('%s_P%d', $erpOutId, $idx + 1);
+                }
+                $pkgLog = (!empty($rp['erp_lc_id']) || !empty($rp['logistics_company']))
+                    ? $this->resolveLogisticsMapping((string) ($rp['erp_lc_id'] ?? ''), (string) ($rp['logistics_company'] ?? ''))
+                    : $defaultLogistics;
+
+                $plans[] = [
+                    'erp_package_id' => $erpPkgId,
+                    'tracking_no'    => $tNo,
+                    'logistics'      => $pkgLog,
+                    'items'          => is_array($rp['items'] ?? null) ? $rp['items'] : [],
+                ];
+            }
+            return $plans;
+        }
+
+        // 兼容仅有 tracking_nos + 顶层 items[] 的报文
+        $trackingNos = array_values(array_unique(array_filter(array_map('trim', (array) ($shipment['tracking_nos'] ?? [])))));
+        if (!$requiresTracking && empty($trackingNos)) {
+            $trackingNos = [($fulfillmentType === JushuitanOutboundMapper::FULFILLMENT_SELF_PICKUP ? 'PICKUP_' : 'NOLOG_') . $erpOutId];
+        }
+        $topItems = is_array($shipment['items'] ?? null) ? $shipment['items'] : [];
+        foreach ($trackingNos as $idx => $tNo) {
+            $plans[] = [
+                'erp_package_id' => sprintf('%s_P%d', $erpOutId, $idx + 1),
+                'tracking_no'    => $tNo,
+                'logistics'      => $defaultLogistics,
+                'items'          => ($idx === 0) ? $topItems : [],
+            ];
+        }
+        return $plans;
+    }
+
     private function resolveCurrentOrderStatus(array $order): string
     {
         $st = trim((string) ($order['status'] ?? ''));
@@ -453,9 +659,6 @@ final class JushuitanOutboundService
         return $st !== '' ? $st : $ost;
     }
 
-    /**
-     * 对 MySQL 死锁(1213)与锁等待超时(1205)执行有限次数指数退避重试
-     */
     private function runWithDeadlockRetry(callable $fn): array
     {
         $attempt = 0;
@@ -500,6 +703,7 @@ final class JushuitanOutboundService
         string $erpOutId,
         array $logistics,
         string $batchStatus,
+        string $verifyStatus,
         string $shippedAt,
         string $now
     ): int {
@@ -527,6 +731,7 @@ final class JushuitanOutboundService
                 'logistics_company' => $logistics['logistics_company'],
                 'batch_status'      => $batchStatus,
                 'ship_status'       => $batchStatus,
+                'verify_status'     => $verifyStatus,
                 'sync_source'       => 'ERP',
                 'shipped_at'        => $shippedAt,
                 'created_at'        => $now,
@@ -551,6 +756,7 @@ final class JushuitanOutboundService
         string $soId,
         int $storeId,
         int $batchId,
+        string $erpPackageId,
         int $warehouseId,
         int $idx,
         array $logistics,
@@ -565,6 +771,7 @@ final class JushuitanOutboundService
                 'order_no'          => $soId,
                 'store_id'          => $storeId,
                 'shipment_batch_id' => $batchId,
+                'erp_package_id'    => $erpPackageId !== '' ? $erpPackageId : null,
                 'warehouse_id'      => $warehouseId,
                 'package_no'        => sprintf('PKG_%d_%d', $batchId, $idx + 1),
                 'logistics_code'    => $logistics['logistics_code'],
@@ -581,10 +788,19 @@ final class JushuitanOutboundService
             return $pkgId;
         } catch (Throwable $e) {
             if ($this->isDuplicateKeyException($e)) {
-                $existing = Db::name('order_packages')
-                    ->where('shipment_batch_id', $batchId)
-                    ->where('tracking_no', $trackingNo)
-                    ->find();
+                $existing = null;
+                if ($erpPackageId !== '') {
+                    $existing = Db::name('order_packages')
+                        ->where('shipment_batch_id', $batchId)
+                        ->where('erp_package_id', $erpPackageId)
+                        ->find();
+                }
+                if (!$existing) {
+                    $existing = Db::name('order_packages')
+                        ->where('shipment_batch_id', $batchId)
+                        ->where('tracking_no', $trackingNo)
+                        ->find();
+                }
                 if ($existing) {
                     $isNew = false;
                     return (int) $existing['id'];
@@ -695,26 +911,10 @@ final class JushuitanOutboundService
     }
 
     /**
-     * 严格绑定出库商品明细：
-     * 1. 优先使用稳定 outer_oi_id 精确匹配；其次按归属本订单的 erp_sku_id / sku_code 唯一匹配；严禁将未验证 ERP oi_id 强转本地主键；
-     * 2. 找不到本地明细时拒绝入账（严禁 sku_id=0 兜底）；
-     * 3. 校验 shipped_qty > 0（严禁 max(1, qty) 掩盖异常）；
-     * 4. 校验累计发货数量不超过 order_items.qty - order_items.refunded_qty，并同步更新 order_items.shipped_qty。
-     *
-     * @param array<int, array<string, mixed>> $orderItems 已加行锁的订单明细数组（引用更新 shipped_qty）
+     * 解析单条 ERP 出库明细对应的本地 order_items 索引
      */
-    private function bindPackageItemsStrict(
-        int $orderId,
-        int $storeId,
-        int $warehouseId,
-        int $batchId,
-        int $packageId,
-        array &$orderItems,
-        array $items,
-        string $soId,
-        string $erpOutId,
-        string $now
-    ): void {
+    private function matchOrderItemIndex(array $orderItems, array $it): ?int
+    {
         $byOuterOiId = [];
         $byErpSku = [];
         $bySkuCode = [];
@@ -734,6 +934,88 @@ final class JushuitanOutboundService
             }
         }
 
+        $outerOiId = trim((string) ($it['outer_oi_id'] ?? ''));
+        $erpSkuId = trim((string) ($it['erp_sku_id'] ?? ''));
+        $shopSkuId = trim((string) ($it['shop_sku_id'] ?? ''));
+
+        if ($outerOiId !== '' && isset($byOuterOiId[$outerOiId])) {
+            return $byOuterOiId[$outerOiId];
+        }
+        if ($erpSkuId !== '' && isset($byErpSku[$erpSkuId]) && count($byErpSku[$erpSkuId]) === 1) {
+            return $byErpSku[$erpSkuId][0];
+        }
+        if ($shopSkuId !== '' && isset($bySkuCode[$shopSkuId]) && count($bySkuCode[$shopSkuId]) === 1) {
+            return $bySkuCode[$shopSkuId][0];
+        }
+        return null;
+    }
+
+    /**
+     * 重复回调时核对已有包裹明细：数量一致则幂等通过，数量不一致则告警并抛错（严禁静默忽略）
+     */
+    private function verifyExistingPackageItemsConsistent(
+        int $orderId,
+        int $packageId,
+        array $orderItems,
+        array $incomingItems,
+        string $soId,
+        string $erpOutId,
+        string $now
+    ): void {
+        $existingRows = Db::name('order_package_items')
+            ->where('package_id', $packageId)
+            ->select()
+            ->toArray();
+
+        $existingByOiId = [];
+        foreach ($existingRows as $row) {
+            $existingByOiId[(int) $row['order_item_id']] = (int) $row['qty'];
+        }
+
+        foreach ($incomingItems as $it) {
+            $matchedIdx = $this->matchOrderItemIndex($orderItems, $it);
+            if ($matchedIdx === null) {
+                throw new RuntimeException("重复回调核对失败：未匹配本地订单明细(so_id={$soId}, package_id={$packageId})");
+            }
+            $oiId = (int) $orderItems[$matchedIdx]['id'];
+            $inQty = (int) ($it['shipped_qty'] ?? 0);
+            if (!isset($existingByOiId[$oiId]) || $existingByOiId[$oiId] !== $inQty) {
+                $this->recordOutboundAlert(
+                    'OUTBOUND_PACKAGE_ITEMS_CONFLICT',
+                    $soId,
+                    "重复出库回调包裹#{$packageId}明细数量冲突(order_item_id={$oiId})",
+                    ['erp_out_id' => $erpOutId, 'existing' => $existingByOiId, 'incoming' => $it],
+                    $now
+                );
+                throw new RuntimeException(sprintf(
+                    '重复出库回调包裹明细数量冲突(so_id=%s, package_id=%d, order_item_id=%d, existing=%d, incoming=%d)',
+                    $soId,
+                    $packageId,
+                    $oiId,
+                    $existingByOiId[$oiId] ?? -1,
+                    $inQty
+                ));
+            }
+        }
+    }
+
+    /**
+     * 严格绑定单个包裹内的商品明细并更新 order_items.shipped_qty
+     *
+     * @param array<int, array<string, mixed>> $orderItems
+     */
+    private function bindPackageItemsStrict(
+        int $orderId,
+        int $storeId,
+        int $warehouseId,
+        int $batchId,
+        int $packageId,
+        array &$orderItems,
+        array $items,
+        string $soId,
+        string $erpOutId,
+        string $now
+    ): void {
         foreach ($items as $it) {
             $shipQty = (int) ($it['shipped_qty'] ?? 0);
             if ($shipQty <= 0) {
@@ -747,19 +1029,7 @@ final class JushuitanOutboundService
                 throw new RuntimeException("出库明细发货数量必须大于 0 (so_id={$soId}, erp_out_id={$erpOutId})");
             }
 
-            $outerOiId = trim((string) ($it['outer_oi_id'] ?? ''));
-            $erpSkuId = trim((string) ($it['erp_sku_id'] ?? ''));
-            $shopSkuId = trim((string) ($it['shop_sku_id'] ?? ''));
-
-            $matchedIdx = null;
-            if ($outerOiId !== '' && isset($byOuterOiId[$outerOiId])) {
-                $matchedIdx = $byOuterOiId[$outerOiId];
-            } elseif ($erpSkuId !== '' && isset($byErpSku[$erpSkuId]) && count($byErpSku[$erpSkuId]) === 1) {
-                $matchedIdx = $byErpSku[$erpSkuId][0];
-            } elseif ($shopSkuId !== '' && isset($bySkuCode[$shopSkuId]) && count($bySkuCode[$shopSkuId]) === 1) {
-                $matchedIdx = $bySkuCode[$shopSkuId][0];
-            }
-
+            $matchedIdx = $this->matchOrderItemIndex($orderItems, $it);
             if ($matchedIdx === null) {
                 $this->recordOutboundAlert(
                     'OUTBOUND_ITEM_MAPPING_FAILED',
@@ -772,29 +1042,21 @@ final class JushuitanOutboundService
                     '出库明细关联失败(so_id=%s, erp_out_id=%s, outer_oi_id=%s, erp_sku_id=%s)',
                     $soId,
                     $erpOutId,
-                    $outerOiId,
-                    $erpSkuId
+                    (string) ($it['outer_oi_id'] ?? ''),
+                    (string) ($it['erp_sku_id'] ?? '')
                 ));
             }
 
             $oi = &$orderItems[$matchedIdx];
             $oiId = (int) $oi['id'];
             $localSkuId = (int) ($oi['sku_id'] ?? 0);
+            $erpSkuId = trim((string) ($it['erp_sku_id'] ?? ''));
+
             if ($localSkuId <= 0 || (int) $oi['order_id'] !== $orderId) {
                 throw new RuntimeException("订单明细归属或 SKU 校验失败(order_item_id={$oiId})");
             }
             if ($erpSkuId !== '' && !empty($oi['erp_sku_id']) && (string) $oi['erp_sku_id'] !== $erpSkuId) {
                 throw new RuntimeException("出库明细 ERP SKU({$erpSkuId}) 与本地订单明细({$oi['erp_sku_id']})不一致");
-            }
-            if (!empty($oi['assigned_warehouse_id']) && (int) $oi['assigned_warehouse_id'] > 0 && (int) $oi['assigned_warehouse_id'] !== $warehouseId) {
-                // 分仓改派允许记录审计日志但不静默丢弃
-                $this->recordOutboundAlert(
-                    'OUTBOUND_WAREHOUSE_REASSIGNED',
-                    $soId,
-                    "出库仓库(#{$warehouseId})与下单分配仓(#{$oi['assigned_warehouse_id']})不同",
-                    ['erp_out_id' => $erpOutId, 'order_item_id' => $oiId],
-                    $now
-                );
             }
 
             $existsPkgItem = Db::name('order_package_items')
@@ -802,6 +1064,9 @@ final class JushuitanOutboundService
                 ->where('order_item_id', $oiId)
                 ->find();
             if ($existsPkgItem) {
+                if ((int) $existsPkgItem['qty'] !== $shipQty) {
+                    throw new RuntimeException("包裹明细已存在且数量不一致(package_id={$packageId}, order_item_id={$oiId})");
+                }
                 continue;
             }
 
@@ -825,6 +1090,7 @@ final class JushuitanOutboundService
                     'order_id'          => $orderId,
                     'store_id'          => $storeId,
                     'order_item_id'     => $oiId,
+                    'erp_out_item_id'   => trim((string) ($it['erp_out_item_id'] ?? '')) ?: null,
                     'sku_id'            => $localSkuId,
                     'sku_code'          => (string) ($oi['sku_code'] ?? ''),
                     'product_name'      => (string) ($oi['product_name'] ?? ''),
@@ -835,6 +1101,13 @@ final class JushuitanOutboundService
                 ]);
             } catch (Throwable $e) {
                 if ($this->isDuplicateKeyException($e)) {
+                    $dupRow = Db::name('order_package_items')
+                        ->where('package_id', $packageId)
+                        ->where('order_item_id', $oiId)
+                        ->find();
+                    if ($dupRow && (int) $dupRow['qty'] !== $shipQty) {
+                        throw new RuntimeException("并发包裹明细冲突(package_id={$packageId}, order_item_id={$oiId})");
+                    }
                     continue;
                 }
                 throw $e;

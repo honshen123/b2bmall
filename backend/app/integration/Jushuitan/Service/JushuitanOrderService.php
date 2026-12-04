@@ -4,42 +4,50 @@ declare(strict_types=1);
 
 namespace app\integration\Jushuitan\Service;
 
+use app\common\service\RedisDistributedLock;
 use app\integration\Jushuitan\Client\JushuitanOpenApiClient;
 use app\integration\Jushuitan\Exception\JushuitanApiException;
 use app\integration\Jushuitan\Mapper\JushuitanOrderMapper;
 use app\integration\Jushuitan\Queue\JushuitanOrderPushJob;
 use app\integration\Jushuitan\Repository\JushuitanIntegrationRepository;
 use app\integration\Jushuitan\Repository\JushuitanSyncTaskRepository;
-use think\facade\Cache;
 use think\facade\Db;
 use think\facade\Queue;
 use Throwable;
 
 /**
- * 聚水潭新版 OpenAPI 订单上传服务 (/open/jushuitan/orders/upload)
+ * 聚水潭新版 OpenAPI 订单上传服务 (/open/jushuitan/orders/upload) — V14.6 三态防重与安全锁版
  * 严格实现：
- * 1. 微信支付验签成功后异步入队推单；
- * 2. 单批最多 50 单，biz 最外层为 JSON 数组；
- * 3. 双重校验 top-level code === 0 与 data.datas[].issuccess === true && o_id > 0；
- * 4. 回写 ERP 返回 o_id 至 orders.erp_order_id 与 erp_sync_tasks.external_id；
- * 5. 网络超时后置为 TIMEOUT_VERIFY，下次执行先查单核实 ERP 是否已接收，严禁盲目重复创建。
+ * 1. 微信支付验签成功后异步入队推单，单批最多 50 单，biz 最外层为 JSON 数组；
+ * 2. 双重校验 top-level code === 0 与 data.datas[].issuccess === true && o_id > 0；
+ * 3. 超时查单严格返回三态结果：FOUND / NOT_FOUND_CONFIRMED / UNKNOWN；
+ *    仅在 NOT_FOUND_CONFIRMED（接口明确返回成功且列表中不含该单）才允许按原稳定 so_id 重推，
+ *    UNKNOWN（超时/异常/无权限/结构异常）严禁自动重推，立即转 MANUAL_VERIFY 并告警；
+ * 4. 使用 RedisDistributedLock（随机 Token + Lua 原子释放/续租 + fail-closed），杜绝锁误删与并发重复推单。
  */
 final class JushuitanOrderService
 {
-    public const PATH_ORDERS_UPLOAD = '/open/jushuitan/orders/upload';
-    /** 超时核实查单接口（沙箱联调需核验商家已开通该查询权限） */
+    public const PATH_ORDERS_UPLOAD       = '/open/jushuitan/orders/upload';
     public const PATH_ORDERS_SINGLE_QUERY = '/open/orders/single/query';
-    public const MAX_BATCH_SIZE = 50;
+    public const MAX_BATCH_SIZE           = 50;
+
+    public const VERIFY_FOUND               = 'FOUND';
+    public const VERIFY_NOT_FOUND_CONFIRMED = 'NOT_FOUND_CONFIRMED';
+    public const VERIFY_UNKNOWN             = 'UNKNOWN';
 
     /** 指数退避重试延时（秒）：1m -> 5m -> 15m -> 30m -> 60m */
     private const RETRY_DELAYS = [60, 300, 900, 1800, 3600];
+
+    private RedisDistributedLock $lock;
 
     public function __construct(
         private readonly JushuitanOpenApiClient $client = new JushuitanOpenApiClient(),
         private readonly JushuitanOrderMapper $mapper = new JushuitanOrderMapper(),
         private readonly JushuitanIntegrationRepository $integrationRepo = new JushuitanIntegrationRepository(),
-        private readonly JushuitanSyncTaskRepository $taskRepo = new JushuitanSyncTaskRepository()
+        private readonly JushuitanSyncTaskRepository $taskRepo = new JushuitanSyncTaskRepository(),
+        ?RedisDistributedLock $lock = null
     ) {
+        $this->lock = $lock ?? new RedisDistributedLock();
     }
 
     /**
@@ -115,9 +123,11 @@ final class JushuitanOrderService
     }
 
     /**
-     * 超时防重核实：当推单发生网络超时后，先向 ERP 查询 so_id 是否已被接收，避免盲目重复创建
+     * 三态超时防重核实：严格区分 FOUND / NOT_FOUND_CONFIRMED / UNKNOWN
+     *
+     * @return array{state:string, o_id:?string, evidence?:array, error?:string}
      */
-    public function verifyOrderExistsInErp(string $soId, int $shopId, string $env): ?string
+    public function verifyOrderExistsInErp(string $soId, int $shopId, string $env): array
     {
         try {
             $resp = $this->client->post(
@@ -130,21 +140,56 @@ final class JushuitanOrderService
                 $soId,
                 $env
             );
-            if (!$resp->isSuccess() || !is_array($resp->data)) {
-                return null;
+
+            if (!$resp->isSuccess()) {
+                return [
+                    'state' => self::VERIFY_UNKNOWN,
+                    'o_id'  => null,
+                    'error' => sprintf('查单接口返回失败(code=%s, msg=%s)', (string) $resp->bizCode, (string) $resp->bizMessage),
+                ];
             }
-            $orders = $resp->data['orders'] ?? $resp->data['datas'] ?? [];
-            if (is_array($orders)) {
-                foreach ($orders as $row) {
-                    if (is_array($row) && (string) ($row['so_id'] ?? '') === $soId && !empty($row['o_id'])) {
-                        return (string) $row['o_id'];
-                    }
+
+            if (!is_array($resp->data)) {
+                return [
+                    'state' => self::VERIFY_UNKNOWN,
+                    'o_id'  => null,
+                    'error' => '查单响应 data 非合法数组结构，无法确认订单是否存在',
+                ];
+            }
+
+            $hasOrdersKey = array_key_exists('orders', $resp->data) && is_array($resp->data['orders']);
+            $hasDatasKey = array_key_exists('datas', $resp->data) && is_array($resp->data['datas']);
+            if (!$hasOrdersKey && !$hasDatasKey) {
+                return [
+                    'state' => self::VERIFY_UNKNOWN,
+                    'o_id'  => null,
+                    'error' => '查单响应缺少 orders/datas 数组结构，禁止判定不存在',
+                ];
+            }
+
+            $orders = $hasOrdersKey ? $resp->data['orders'] : $resp->data['datas'];
+            foreach ($orders as $row) {
+                if (is_array($row) && (string) ($row['so_id'] ?? '') === $soId && !empty($row['o_id'])) {
+                    return [
+                        'state'    => self::VERIFY_FOUND,
+                        'o_id'     => (string) $row['o_id'],
+                        'evidence' => ['so_id' => $soId, 'o_id' => (string) $row['o_id']],
+                    ];
                 }
             }
-        } catch (Throwable) {
-            // 查单本身异常时返回 null，由上层保守处理，绝不盲目覆盖状态
+
+            return [
+                'state'    => self::VERIFY_NOT_FOUND_CONFIRMED,
+                'o_id'     => null,
+                'evidence' => ['so_id' => $soId, 'returned_count' => count($orders), 'checked_at' => date('Y-m-d H:i:s')],
+            ];
+        } catch (Throwable $e) {
+            return [
+                'state' => self::VERIFY_UNKNOWN,
+                'o_id'  => null,
+                'error' => '查单请求异常: ' . $e->getMessage(),
+            ];
         }
-        return null;
     }
 
     private function processSingleChunk(
@@ -155,7 +200,7 @@ final class JushuitanOrderService
         bool $manualTrigger
     ): array {
         $bizList = [];
-        $activeMeta = []; // so_id => ['order_id'=>int, 'task_id'=>int, 'lock_key'=>string]
+        $activeMeta = []; // so_id => ['order_id'=>int, 'task_id'=>int, 'lock_key'=>string, 'lock_token'=>string]
         $res = ['success' => 0, 'failed' => 0, 'results' => []];
 
         foreach ($orderIds as $orderId) {
@@ -176,24 +221,51 @@ final class JushuitanOrderService
             $task = $this->taskRepo->upsertTask((int) $integration['id'], $env, 'ORDER_PUSH', $orderId, $soId, $idemKey);
             $taskId = (int) $task['id'];
 
-            // 分布式单单防并发锁
+            // 随机 Token + Lua 安全分布式锁（Redis 故障时抛出异常绝不静默绕过）
             $lockKey = 'jst:openapi:' . $env . ':order_push_lock:' . $orderId;
-            $redis = Cache::store('redis')->handler();
-            if ($redis && method_exists($redis, 'set') && !$redis->set($lockKey, '1', ['nx', 'ex' => 60])) {
+            $lockToken = $this->lock->acquire($lockKey, 60);
+            if ($lockToken === null) {
                 $res['results'][$orderId] = ['status' => 'SKIPPED_CONCURRENT_LOCK'];
                 continue;
             }
 
-            // 若上次为网络超时状态，先核实 ERP 是否已收单，禁止盲目重推
-            if ((string) ($task['task_status'] ?? '') === 'TIMEOUT_VERIFY') {
-                $existingOid = $this->verifyOrderExistsInErp($soId, $shopId, $env);
-                if ($existingOid !== null && $existingOid !== '') {
-                    $this->markOrderUploadSuccess($orderId, $taskId, $existingOid);
-                    Cache::store('redis')->delete($lockKey);
+            // 重新查库确认任务最新状态，防止多 Worker 竞争
+            $freshTask = Db::name('erp_sync_tasks')->where('id', $taskId)->find() ?: $task;
+            $taskStatus = (string) ($freshTask['task_status'] ?? 'PENDING');
+            if ($taskStatus === 'SUCCESS') {
+                $this->safeReleaseLock($lockKey, $lockToken);
+                $res['success']++;
+                $res['results'][$orderId] = ['status' => 'ALREADY_SUCCESS', 'o_id' => (string) ($freshTask['external_id'] ?? '')];
+                continue;
+            }
+
+            // 若上次为网络超时/待核实状态，执行严格三态查单（绝不在 UNKNOWN 时盲目重推）
+            if (in_array($taskStatus, ['TIMEOUT_VERIFY', 'MANUAL_VERIFY'], true)) {
+                $verify = $this->verifyOrderExistsInErp($soId, $shopId, $env);
+
+                if ($verify['state'] === self::VERIFY_FOUND && !empty($verify['o_id'])) {
+                    $this->markOrderUploadSuccess($orderId, $taskId, (string) $verify['o_id']);
+                    $this->safeReleaseLock($lockKey, $lockToken);
                     $res['success']++;
-                    $res['results'][$orderId] = ['status' => 'RECOVERED_FROM_TIMEOUT_VERIFY', 'o_id' => $existingOid];
+                    $res['results'][$orderId] = ['status' => 'RECOVERED_FROM_TIMEOUT_VERIFY', 'o_id' => (string) $verify['o_id']];
                     continue;
                 }
+
+                if ($verify['state'] === self::VERIFY_UNKNOWN) {
+                    $errMsg = (string) ($verify['error'] ?? '超时查单无法确认ERP是否已收单，禁止自动重推');
+                    $this->markManualVerify($orderId, $soId, $taskId, $errMsg);
+                    $this->safeReleaseLock($lockKey, $lockToken);
+                    $res['failed']++;
+                    $res['results'][$orderId] = ['status' => 'MANUAL_VERIFY_REQUIRED', 'error' => $errMsg];
+                    continue;
+                }
+
+                // 仅当 NOT_FOUND_CONFIRMED 时记录查单证据并允许使用同一稳定 so_id 重新推送
+                Db::name('erp_sync_tasks')->where('id', $taskId)->update([
+                    'last_error_code' => 'NOT_FOUND_CONFIRMED',
+                    'last_error_msg'  => json_encode($verify['evidence'] ?? [], JSON_UNESCAPED_UNICODE),
+                    'updated_at'      => date('Y-m-d H:i:s'),
+                ]);
             }
 
             try {
@@ -203,11 +275,15 @@ final class JushuitanOrderService
                     'updated_at'  => date('Y-m-d H:i:s'),
                 ]);
                 $bizList[] = $payload;
-                $activeMeta[$soId] = ['order_id' => $orderId, 'task_id' => $taskId, 'lock_key' => $lockKey];
+                $activeMeta[$soId] = [
+                    'order_id'   => $orderId,
+                    'task_id'    => $taskId,
+                    'lock_key'   => $lockKey,
+                    'lock_token' => $lockToken,
+                ];
             } catch (Throwable $e) {
-                // SKU 未映射或数据不合法属于不可重试业务错误 -> 立即转人工介入并告警
                 $this->markOrderUploadFailure($orderId, $soId, $taskId, $env, 'PRECHECK_FAILED', $e->getMessage(), false);
-                Cache::store('redis')->delete($lockKey);
+                $this->safeReleaseLock($lockKey, $lockToken);
                 $res['failed']++;
                 $res['results'][$orderId] = ['status' => 'FAILED_PRECHECK', 'error' => $e->getMessage()];
             }
@@ -230,7 +306,6 @@ final class JushuitanOrderService
                     $res['results'][$m['order_id']] = ['status' => 'FAILED_BIZ_CODE', 'code' => $apiResp->bizCode, 'msg' => $apiResp->bizMessage];
                 }
             } else {
-                // 严格逐单检查 data.datas[].issuccess 与 o_id，不能仅凭 code=0 判定成功
                 $parsed = $this->mapper->parseUploadResponseDatas($apiResp->data);
                 foreach ($activeMeta as $soId => $m) {
                     $itemResult = $parsed[$soId] ?? null;
@@ -250,7 +325,6 @@ final class JushuitanOrderService
         } catch (JushuitanApiException $e) {
             foreach ($activeMeta as $soId => $m) {
                 if ($e->isTimeout) {
-                    // 网络超时：标记 TIMEOUT_VERIFY，延时 60s 后先查单核实再决定是否重推
                     $this->markTimeoutVerify($m['order_id'], $m['task_id'], $env, $e->getMessage());
                     $res['failed']++;
                     $res['results'][$m['order_id']] = ['status' => 'TIMEOUT_VERIFY_SCHEDULED'];
@@ -262,11 +336,20 @@ final class JushuitanOrderService
             }
         } finally {
             foreach ($activeMeta as $m) {
-                Cache::store('redis')->delete($m['lock_key']);
+                $this->safeReleaseLock($m['lock_key'], $m['lock_token']);
             }
         }
 
         return $res;
+    }
+
+    private function safeReleaseLock(string $lockKey, string $lockToken): void
+    {
+        try {
+            $this->lock->release($lockKey, $lockToken);
+        } catch (Throwable) {
+            // 释放异常不覆盖业务主异常，依赖 TTL 过期自动回收
+        }
     }
 
     private function buildOrderPayload(int $shopId, array $order): array
@@ -289,7 +372,9 @@ final class JushuitanOrderService
 
         $payment = Db::name('payment_orders')
             ->where('order_id', $orderId)
-            ->where('pay_status', 'PAID')
+            ->where(static function ($q) {
+                $q->where('status', 'SUCCESS')->whereOr('pay_status', 'PAID');
+            })
             ->order('id', 'desc')
             ->find() ?: [];
 
@@ -313,34 +398,57 @@ final class JushuitanOrderService
             Db::name('orders')->where('id', $orderId)->update([
                 'erp_order_id'    => $oId,
                 'erp_push_status' => 'SUCCESS',
+                'erp_pushed_at'   => $now,
                 'updated_at'      => $now,
             ]);
             Db::name('erp_order_syncs')->where('order_id', $orderId)->update([
                 'erp_order_id'    => $oId,
                 'sync_status'     => 'SUCCESS',
-                'last_error_code' => '',
-                'last_error_msg'  => '',
-                'pushed_at'       => $now,
                 'updated_at'      => $now,
             ]);
         });
     }
 
-    private function markTimeoutVerify(int $orderId, int $taskId, string $env, string $errMsg): void
+    private function markManualVerify(int $orderId, string $soId, int $taskId, string $reason): void
     {
         $now = date('Y-m-d H:i:s');
-        $nextAt = date('Y-m-d H:i:s', time() + 60);
         Db::name('erp_sync_tasks')->where('id', $taskId)->update([
-            'task_status'     => 'TIMEOUT_VERIFY',
-            'next_retry_at'   => $nextAt,
-            'last_error_code' => 'NETWORK_TIMEOUT',
-            'last_error_msg'  => mb_substr($errMsg, 0, 500),
+            'task_status'     => 'MANUAL_VERIFY',
+            'last_error_code' => 'VERIFY_UNKNOWN',
+            'last_error_msg'  => mb_substr($reason, 0, 500),
             'updated_at'      => $now,
         ]);
-        Queue::later(60, JushuitanOrderPushJob::class, [
-            'order_ids' => [$orderId],
-            'env'       => $env,
-        ], 'jst_openapi_order_push');
+        Db::name('orders')->where('id', $orderId)->update([
+            'erp_push_status' => 'MANUAL_VERIFY',
+            'updated_at'      => $now,
+        ]);
+        Db::name('erp_alert_records')->insert([
+            'alert_type'  => 'ORDER_PUSH_MANUAL_VERIFY',
+            'alert_level' => 'CRITICAL',
+            'biz_no'      => mb_substr($soId, 0, 64),
+            'title'       => '聚水潭推单超时查单无法确认，已阻断自动重推并转人工核实',
+            'detail'      => json_encode(['order_id' => $orderId, 'task_id' => $taskId, 'reason' => $reason], JSON_UNESCAPED_UNICODE),
+            'status'      => 'OPEN',
+            'created_at'  => $now,
+            'updated_at'  => $now,
+        ]);
+    }
+
+    private function markTimeoutVerify(int $orderId, int $taskId, string $env, string $reason): void
+    {
+        $now = date('Y-m-d H:i:s');
+        Db::name('erp_sync_tasks')->where('id', $taskId)->update([
+            'task_status'     => 'TIMEOUT_VERIFY',
+            'last_error_code' => 'TIMEOUT',
+            'last_error_msg'  => mb_substr($reason, 0, 500),
+            'next_retry_at'   => date('Y-m-d H:i:s', time() + 60),
+            'updated_at'      => $now,
+        ]);
+        Db::name('orders')->where('id', $orderId)->update([
+            'erp_push_status' => 'TIMEOUT_VERIFY',
+            'updated_at'      => $now,
+        ]);
+        Queue::later(60, JushuitanOrderPushJob::class, ['order_ids' => [$orderId], 'env' => $env], 'jst_openapi_order_push');
     }
 
     private function markOrderUploadFailure(
@@ -352,42 +460,41 @@ final class JushuitanOrderService
         string $errMsg,
         bool $retryable
     ): void {
-        $task = Db::name('erp_sync_tasks')->where('id', $taskId)->find();
-        $retryCount = (int) ($task['retry_count'] ?? 0) + 1;
-        $maxRetry = (int) ($task['max_retry_count'] ?? 5);
         $now = date('Y-m-d H:i:s');
+        $task = Db::name('erp_sync_tasks')->where('id', $taskId)->find();
+        $retryCount = (int) ($task['retry_count'] ?? 0);
+        $maxRetry = count(self::RETRY_DELAYS);
 
-        if ($retryable && $retryCount <= $maxRetry) {
-            $delay = self::RETRY_DELAYS[min($retryCount - 1, count(self::RETRY_DELAYS) - 1)];
+        if ($retryable && $retryCount < $maxRetry) {
+            $delay = self::RETRY_DELAYS[$retryCount];
             Db::name('erp_sync_tasks')->where('id', $taskId)->update([
-                'task_status'     => 'FAILED',
-                'retry_count'     => $retryCount,
-                'next_retry_at'   => date('Y-m-d H:i:s', time() + $delay),
+                'task_status'     => 'RETRY_WAIT',
+                'retry_count'     => $retryCount + 1,
                 'last_error_code' => mb_substr($errCode, 0, 64),
                 'last_error_msg'  => mb_substr($errMsg, 0, 500),
+                'next_retry_at'   => date('Y-m-d H:i:s', time() + $delay),
                 'updated_at'      => $now,
             ]);
-            Queue::later($delay, JushuitanOrderPushJob::class, [
-                'order_ids' => [$orderId],
-                'env'       => $env,
-            ], 'jst_openapi_order_push');
+            Queue::later($delay, JushuitanOrderPushJob::class, ['order_ids' => [$orderId], 'env' => $env], 'jst_openapi_order_push');
             return;
         }
 
         Db::name('erp_sync_tasks')->where('id', $taskId)->update([
-            'task_status'     => 'MANUAL_INTERVENE',
-            'retry_count'     => $retryCount,
+            'task_status'     => 'FAILED',
             'last_error_code' => mb_substr($errCode, 0, 64),
             'last_error_msg'  => mb_substr($errMsg, 0, 500),
             'updated_at'      => $now,
         ]);
-
+        Db::name('orders')->where('id', $orderId)->update([
+            'erp_push_status' => 'FAILED',
+            'updated_at'      => $now,
+        ]);
         Db::name('erp_alert_records')->insert([
+            'alert_type'  => 'ORDER_PUSH_FAILED',
             'alert_level' => 'CRITICAL',
-            'alert_type'  => $errCode === 'PRECHECK_FAILED' ? 'UNMAPPED_SKU' : 'PUSH_DEAD_LETTER',
-            'biz_no'      => $soId,
-            'title'       => "订单 {$soId} 上传聚水潭失败已转人工干预",
-            'detail'      => "环境:{$env}；错误码:{$errCode}；详情:{$errMsg}",
+            'biz_no'      => mb_substr($soId, 0, 64),
+            'title'       => "聚水潭推单失败({$errCode})",
+            'detail'      => json_encode(['order_id' => $orderId, 'task_id' => $taskId, 'error' => $errMsg], JSON_UNESCAPED_UNICODE),
             'status'      => 'OPEN',
             'created_at'  => $now,
             'updated_at'  => $now,

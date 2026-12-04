@@ -372,22 +372,59 @@ final class StockService
                 ->lock(true)
                 ->find();
 
-            // 快照版本单调保护：旧时间戳/旧修改时间快照不得覆盖新快照
+            // V14.6 快照版本单调与缺版本保护：
+            $rawMod = trim((string) ($erpModified ?? ''));
+            $incomingModTs = ($rawMod !== '' && strtotime($rawMod) !== false) ? strtotime($rawMod) : 0;
+            $validMod = $incomingModTs > 0 ? date('Y-m-d H:i:s', $incomingModTs) : null;
+            $hasIncomingVersion = ($erpTs > 0 || $incomingModTs > 0);
+
             if ($stock) {
                 $lastTs = (int) ($stock['erp_last_ts'] ?? 0);
-                $lastMod = (string) ($stock['erp_last_modified'] ?? '');
-                $isStaleByTs = ($erpTs > 0 && $lastTs > 0 && $erpTs < $lastTs);
-                $isStaleByMod = ($erpTs === 0 && $erpModified !== null && $erpModified !== '' && $lastMod !== '' && strcmp($erpModified, $lastMod) < 0);
-                if ($isStaleByTs || $isStaleByMod) {
+                $lastModRaw = trim((string) ($stock['erp_last_modified'] ?? ''));
+                $lastModTs = ($lastModRaw !== '' && strtotime($lastModRaw) !== false) ? strtotime($lastModRaw) : 0;
+                $hasExistingVersion = ($lastTs > 0 || $lastModTs > 0);
+
+                if ($hasExistingVersion && !$hasIncomingVersion) {
                     return [
                         'sku_id'            => $skuId,
                         'diff_qty'          => 0,
                         'new_available_qty' => (int) $stock['available_qty'],
-                        'status'            => 'STALE_SNAPSHOT_SKIPPED',
+                        'status'            => 'MISSING_VERSION_SKIPPED',
                         'skipped'           => true,
                     ];
                 }
+                if ($erpTs > 0 && $lastTs > 0) {
+                    if ($erpTs < $lastTs) {
+                        return [
+                            'sku_id'            => $skuId,
+                            'diff_qty'          => 0,
+                            'new_available_qty' => (int) $stock['available_qty'],
+                            'status'            => 'STALE_SNAPSHOT_SKIPPED',
+                            'skipped'           => true,
+                        ];
+                    }
+                    if ($erpTs === $lastTs) {
+                        return [
+                            'sku_id'            => $skuId,
+                            'diff_qty'          => 0,
+                            'new_available_qty' => (int) $stock['available_qty'],
+                            'status'            => 'DUPLICATE_VERSION_SKIPPED',
+                            'skipped'           => true,
+                            'idempotent'        => true,
+                        ];
+                    }
+                } elseif ($erpTs === 0 && $incomingModTs > 0 && $lastModTs > 0 && $incomingModTs <= $lastModTs) {
+                    return [
+                        'sku_id'            => $skuId,
+                        'diff_qty'          => 0,
+                        'new_available_qty' => (int) $stock['available_qty'],
+                        'status'            => $incomingModTs < $lastModTs ? 'STALE_SNAPSHOT_SKIPPED' : 'DUPLICATE_VERSION_SKIPPED',
+                        'skipped'           => true,
+                        'idempotent'        => $incomingModTs === $lastModTs,
+                    ];
+                }
             }
+            $erpModified = $validMod;
 
             $beforeAvail = $stock ? (int) $stock['available_qty'] : 0;
             $reserved = $stock ? (int) $stock['reserved_qty'] : 0;

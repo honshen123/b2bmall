@@ -1,14 +1,60 @@
 -- ==============================================================================
 -- B2B 供应链门店订货商城 — 003 统一细粒度 RBAC 权限码、H5 岗位角色与审计字段迁移
--- 幂等执行：使用 INSERT IGNORE / ALTER TABLE IF NOT EXISTS（MySQL 8）
+-- MySQL 8 安全幂等实现：通过 information_schema.COLUMNS 判断字段存在性后再执行 ALTER TABLE
 -- ==============================================================================
 
--- 1. 审计日志表补齐变更前后快照与执行结果字段
-ALTER TABLE `operation_logs`
-  ADD COLUMN IF NOT EXISTS `before_data` MEDIUMTEXT NULL COMMENT '操作前数据快照（脱敏）' AFTER `request_params`,
-  ADD COLUMN IF NOT EXISTS `after_data` MEDIUMTEXT NULL COMMENT '操作后数据快照（脱敏）' AFTER `before_data`,
-  ADD COLUMN IF NOT EXISTS `result_status` VARCHAR(16) NOT NULL DEFAULT 'SUCCESS' COMMENT '操作结果 SUCCESS/FAILED' AFTER `ip`,
-  ADD COLUMN IF NOT EXISTS `response_code` INT NOT NULL DEFAULT 0 COMMENT 'HTTP/业务响应码' AFTER `result_status`;
+-- 1. 审计日志表补齐变更前后快照与执行结果字段（兼容全新库、V14.4/V14.5 及重复执行）
+SET @col_before_data = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operation_logs' AND COLUMN_NAME = 'before_data'
+);
+SET @sql_before_data = IF(
+  @col_before_data = 0,
+  "ALTER TABLE `operation_logs` ADD COLUMN `before_data` MEDIUMTEXT NULL COMMENT '操作前数据快照（脱敏）' AFTER `request_params`",
+  'SELECT 1'
+);
+PREPARE stmt_before_data FROM @sql_before_data;
+EXECUTE stmt_before_data;
+DEALLOCATE PREPARE stmt_before_data;
+
+SET @col_after_data = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operation_logs' AND COLUMN_NAME = 'after_data'
+);
+SET @sql_after_data = IF(
+  @col_after_data = 0,
+  "ALTER TABLE `operation_logs` ADD COLUMN `after_data` MEDIUMTEXT NULL COMMENT '操作后数据快照（脱敏）' AFTER `before_data`",
+  'SELECT 1'
+);
+PREPARE stmt_after_data FROM @sql_after_data;
+EXECUTE stmt_after_data;
+DEALLOCATE PREPARE stmt_after_data;
+
+SET @col_result_status = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operation_logs' AND COLUMN_NAME = 'result_status'
+);
+SET @sql_result_status = IF(
+  @col_result_status = 0,
+  "ALTER TABLE `operation_logs` ADD COLUMN `result_status` VARCHAR(16) NOT NULL DEFAULT 'SUCCESS' COMMENT '操作结果 SUCCESS/FAILED' AFTER `ip`",
+  'SELECT 1'
+);
+PREPARE stmt_result_status FROM @sql_result_status;
+EXECUTE stmt_result_status;
+DEALLOCATE PREPARE stmt_result_status;
+
+SET @col_response_code = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'operation_logs' AND COLUMN_NAME = 'response_code'
+);
+SET @sql_response_code = IF(
+  @col_response_code = 0,
+  "ALTER TABLE `operation_logs` ADD COLUMN `response_code` INT NOT NULL DEFAULT 0 COMMENT 'HTTP/业务响应码' AFTER `result_status`",
+  'SELECT 1'
+);
+PREPARE stmt_response_code FROM @sql_response_code;
+EXECUTE stmt_response_code;
+DEALLOCATE PREPARE stmt_response_code;
 
 -- 2. 补充 H5 总部配货三大岗位角色（配货员 / 配货主管 / 总部管理员）
 INSERT IGNORE INTO `roles` (`code`, `name`, `description`, `status`, `created_at`, `updated_at`) VALUES
@@ -121,31 +167,16 @@ INSERT IGNORE INTO `permissions` (`parent_id`, `code`, `name`, `type`, `module`,
 (0, 'h5:aftersale:view', 'H5门店售后查看', 'API', 'h5_picking', 1008, 1, NOW(), NOW()),
 (0, 'h5:stats:view', 'H5门店采购统计查看', 'API', 'h5_picking', 1009, 1, NOW(), NOW());
 
--- 4. 为 H5 三个内置岗位角色分配默认权限（幂等）
--- 4.1 总部配货员 (HQ_PICKER)
-INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`, `created_at`)
-SELECT r.id, p.id, NOW()
-FROM `roles` r
-JOIN `permissions` p ON p.code IN (
-  'h5:store:view', 'h5:product:view', 'h5:cart:edit', 'h5:picking:publish', 'h5:picking:history'
-)
+-- 4. 绑定各岗位角色默认权限（INSERT IGNORE 幂等）
+INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
+SELECT r.id, p.id FROM `roles` r CROSS JOIN `permissions` p WHERE r.code IN ('SUPER_ADMIN', 'HQ_ADMIN');
+
+INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
+SELECT r.id, p.id FROM `roles` r JOIN `permissions` p
+  ON p.code IN ('h5:store:view', 'h5:product:view', 'h5:cart:edit', 'h5:picking:publish', 'h5:picking:history', 'picking:list', 'picking:view', 'picking:create', 'picking:update', 'picking:publish')
 WHERE r.code = 'HQ_PICKER';
 
--- 4.2 总部配货主管 (HQ_PICKING_SUPERVISOR)
-INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`, `created_at`)
-SELECT r.id, p.id, NOW()
-FROM `roles` r
-JOIN `permissions` p ON p.code IN (
-  'h5:store:view', 'h5:product:view', 'h5:cart:edit', 'h5:picking:publish',
-  'h5:picking:withdraw', 'h5:picking:replace', 'h5:picking:history',
-  'h5:order:view', 'h5:aftersale:view', 'h5:stats:view',
-  'picking:list', 'picking:view', 'picking:withdraw', 'picking:replace'
-)
+INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
+SELECT r.id, p.id FROM `roles` r JOIN `permissions` p
+  ON p.code IN ('h5:store:view', 'h5:product:view', 'h5:cart:edit', 'h5:picking:publish', 'h5:picking:withdraw', 'h5:picking:replace', 'h5:picking:history', 'h5:order:view', 'h5:aftersale:view', 'h5:stats:view', 'picking:list', 'picking:view', 'picking:create', 'picking:update', 'picking:publish', 'picking:withdraw', 'picking:replace', 'order:list', 'order:view', 'aftersale:list', 'aftersale:view')
 WHERE r.code = 'HQ_PICKING_SUPERVISOR';
-
--- 4.3 总部运营管理员 (HQ_ADMIN) 拥有除超管外全量业务与 H5 权限
-INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`, `created_at`)
-SELECT r.id, p.id, NOW()
-FROM `roles` r
-JOIN `permissions` p ON p.status = 1
-WHERE r.code = 'HQ_ADMIN';
