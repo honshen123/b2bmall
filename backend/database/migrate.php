@@ -2,11 +2,12 @@
 declare(strict_types=1);
 
 /**
- * B2B 订货商城数据库版本化迁移执行器（MySQL 8 生产级安全版）
+ * B2B 订货商城数据库版本化迁移执行器（V14.7 MySQL 8 生产级安全版）
  * 用法:
- *   php database/migrate.php                   # 执行所有未应用的 SQL 迁移（并校验已执行文件 SHA-256）
- *   php database/migrate.php --status          # 查看已执行、待执行与校验异常状态
- *   php database/migrate.php --allow-drift     # 仅在明确知情时跳过 checksum 漂移阻断并刷新记录
+ *   php database/migrate.php                     # 执行所有未应用的 SQL 迁移（含唯一索引前历史重复数据冲突检查与 SHA-256 校验）
+ *   php database/migrate.php --status            # 查看已执行、待执行与校验异常状态
+ *   php database/migrate.php --check-duplicates  # 仅检查唯一索引目标表的历史重复数据并输出安全修复方案
+ *   php database/migrate.php --allow-drift       # 仅在明确知情时跳过 checksum 漂移阻断并刷新记录
  */
 
 $envFile = dirname(__DIR__) . '/.env';
@@ -35,8 +36,8 @@ $pdo = new PDO(
     $user,
     $pass,
     [
-        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_EMULATE_PREPARES   => true,
+        PDO::ATTR_ERRMODE                  => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_EMULATE_PREPARES         => true,
         PDO::MYSQL_ATTR_USE_BUFFERED_QUERY => true,
     ]
 );
@@ -148,6 +149,134 @@ function executeSqlBatchSafely(PDO $pdo, string $sql): void
     }
 }
 
+/**
+ * 唯一索引创建前历史重复数据冲突检查定义（按迁移版本号分组）
+ * 严格遵循安全原则：发现历史重复数据时仅输出冲突记录与人工安全修复方案，绝不自动删除业务数据。
+ *
+ * @return array<string, array<int, array{table:string, index:string, columns:string[], remediation:string}>>
+ */
+function getUniqueIndexSpecsByVersion(): array
+{
+    return [
+        '004' => [
+            [
+                'table'       => 'order_items',
+                'index'       => 'uk_order_outer_oi',
+                'columns'     => ['order_id', 'outer_oi_id'],
+                'remediation' => '核对重复 outer_oi_id 的订单明细，将历史重复行的 outer_oi_id 规范化为 CONCAT(order_no, "-", id) 后再重新执行迁移（禁止直接删除订单明细）。',
+            ],
+            [
+                'table'       => 'order_shipment_batches',
+                'index'       => 'uk_order_erp_io',
+                'columns'     => ['order_id', 'erp_io_id'],
+                'remediation' => '核对同一订单重复的 erp_io_id 出库批次，确认主批次后将关联包裹迁移至主批次并将冗余草稿批次的 erp_io_id 标记归档后缀（禁止直接 DELETE 历史发货记录）。',
+            ],
+            [
+                'table'       => 'order_packages',
+                'index'       => 'uk_batch_tracking',
+                'columns'     => ['shipment_batch_id', 'tracking_no'],
+                'remediation' => '核对同批次重复物流单号包裹，合并其 order_package_items 归属并人工确认后再建唯一索引。',
+            ],
+            [
+                'table'       => 'order_package_items',
+                'index'       => 'uk_pkg_order_item',
+                'columns'     => ['package_id', 'order_item_id'],
+                'remediation' => '核对同一包裹重复绑定的 order_item_id，汇总核实真实发货数量与 order_items.shipped_qty 一致后再手工合并。',
+            ],
+        ],
+        '005' => [
+            [
+                'table'       => 'order_packages',
+                'index'       => 'uk_batch_erp_pkg',
+                'columns'     => ['shipment_batch_id', 'erp_package_id'],
+                'remediation' => '核对同批次重复 erp_package_id 包裹，人工核实 ERP 包裹明细归属并保留权威包裹记录后再执行迁移。',
+            ],
+        ],
+        '006' => [
+            [
+                'table'       => 'erp_sync_tasks',
+                'index'       => 'uk_env_type_biz',
+                'columns'     => ['env', 'task_type', 'biz_id'],
+                'remediation' => '核对重复的 ERP 同步任务（优先保留 task_status=SUCCESS 或最新一条记录），将历史冗余记录先备份归档表后再清理冲突键。',
+            ],
+            [
+                'table'       => 'order_package_items',
+                'index'       => 'uk_batch_erp_out_item',
+                'columns'     => ['shipment_batch_id', 'erp_out_item_id'],
+                'remediation' => '核对同批次重复 erp_out_item_id 明细，与聚水潭出库单核对实发数量后手工修复。',
+            ],
+        ],
+    ];
+}
+
+function tableAndColumnsExist(PDO $pdo, string $table, array $columns): bool
+{
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME IN (" .
+        implode(',', array_fill(0, count($columns), '?')) . ")"
+    );
+    $stmt->execute(array_merge([$table], $columns));
+    return (int) $stmt->fetchColumn() === count($columns);
+}
+
+function indexExists(PDO $pdo, string $table, string $indexName): bool
+{
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?"
+    );
+    $stmt->execute([$table, $indexName]);
+    return (int) $stmt->fetchColumn() > 0;
+}
+
+/**
+ * 检查指定版本将创建的唯一索引是否存在历史重复数据冲突。
+ * 返回冲突数量（0 表示无冲突）。
+ */
+function checkUniqueIndexConflicts(PDO $pdo, ?string $targetVersion = null): int
+{
+    $specsByVersion = getUniqueIndexSpecsByVersion();
+    $versions = $targetVersion !== null ? [$targetVersion] : array_keys($specsByVersion);
+    $conflictTotal = 0;
+
+    foreach ($versions as $ver) {
+        foreach ($specsByVersion[$ver] ?? [] as $spec) {
+            $table = $spec['table'];
+            $index = $spec['index'];
+            $cols = $spec['columns'];
+
+            if (indexExists($pdo, $table, $index)) {
+                continue;
+            }
+            if (!tableAndColumnsExist($pdo, $table, $cols)) {
+                continue;
+            }
+
+            $quotedCols = array_map(static fn (string $c): string => "`{$c}`", $cols);
+            $colList = implode(', ', $quotedCols);
+            $notNullConds = implode(' AND ', array_map(static fn (string $c): string => "{$c} IS NOT NULL", $quotedCols));
+            $sql = "SELECT {$colList}, COUNT(*) AS dup_cnt, GROUP_CONCAT(id ORDER BY id ASC SEPARATOR ',') AS row_ids " .
+                "FROM `{$table}` WHERE {$notNullConds} GROUP BY {$colList} HAVING COUNT(*) > 1 LIMIT 20";
+
+            $dups = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+            if (!empty($dups)) {
+                $conflictTotal += count($dups);
+                fwrite(STDERR, "\n[DUPLICATE_CONFLICT] 迁移 {$ver} 创建唯一索引 `{$table}`.`{$index}` ({$colList}) 前发现历史重复数据！\n");
+                fwrite(STDERR, "安全原则：系统严禁自动删除业务历史数据，已中止索引创建。冲突记录如下：\n");
+                foreach ($dups as $d) {
+                    $keyDesc = [];
+                    foreach ($cols as $c) {
+                        $keyDesc[] = "{$c}=" . (string) ($d[$c] ?? 'NULL');
+                    }
+                    fwrite(STDERR, sprintf("  - %s | count=%s | ids=[%s]\n", implode(', ', $keyDesc), (string) $d['dup_cnt'], (string) $d['row_ids']));
+                }
+                fwrite(STDERR, "安全修复方案：{$spec['remediation']}\n");
+            }
+        }
+    }
+
+    return $conflictTotal;
+}
+
 $rows = $pdo->query("SELECT version, filename, checksum, executed_at FROM schema_migrations ORDER BY version ASC")
     ->fetchAll(PDO::FETCH_ASSOC);
 $applied = [];
@@ -161,6 +290,17 @@ sort($sqlFiles);
 $args = $argv ?? [];
 $statusOnly = in_array('--status', $args, true);
 $allowDrift = in_array('--allow-drift', $args, true);
+$checkDupsOnly = in_array('--check-duplicates', $args, true);
+
+if ($checkDupsOnly) {
+    $conflicts = checkUniqueIndexConflicts($pdo, null);
+    if ($conflicts > 0) {
+        exit(3);
+    }
+    echo "Duplicate conflict check passed (0 conflicts).\n";
+    exit(0);
+}
+
 $hasDrift = false;
 
 foreach ($sqlFiles as $file) {
@@ -179,6 +319,9 @@ foreach ($sqlFiles as $file) {
                 exit(2);
             }
             if (!$statusOnly && $allowDrift) {
+                if (checkUniqueIndexConflicts($pdo, $version) > 0) {
+                    exit(3);
+                }
                 echo "[RE-APPLYING DRIFTED] {$fname} ... ";
                 executeSqlBatchSafely($pdo, $sql);
                 $upd = $pdo->prepare("UPDATE schema_migrations SET filename = ?, checksum = ?, executed_at = NOW() WHERE version = ?");
@@ -194,6 +337,10 @@ foreach ($sqlFiles as $file) {
     if ($statusOnly) {
         echo "[PENDING] {$fname}\n";
         continue;
+    }
+
+    if (checkUniqueIndexConflicts($pdo, $version) > 0) {
+        exit(3);
     }
 
     echo "[RUNNING] {$fname} ... ";

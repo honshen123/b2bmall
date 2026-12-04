@@ -260,7 +260,7 @@ class V144DatabaseIntegrationTest extends TestCase
             $svc->applyNormalizedShipment($payload);
             $svc->applyNormalizedShipment($payload); // 重复投递
 
-            $this->assertSame(1, Db::name('order_shipment_batches')->where('order_id', $activeId)->count());
+            $this->assertSame(1, Db::name('order_shipment_batches')->where('order_id', $activeId)->where('erp_io_id', 'IO-OK-' . $suffix)->count());
             $this->assertSame(2, Db::name('order_packages')->where('order_id', $activeId)->count());
             $orderShipped = Db::name('orders')->where('id', $activeId)->find();
             $this->assertSame('SHIPPED', $orderShipped['status']);
@@ -302,8 +302,26 @@ class V144DatabaseIntegrationTest extends TestCase
 
         try {
             $cfg = new SystemConfigService();
-            $mchid = trim($cfg->getString('wxpay_mchid', '')) ?: '1900000109';
-            $appid = PaymentService::resolveExpectedAppid($cfg) ?: 'wx_test_appid';
+            $origMchid = trim($cfg->getString('wxpay_mchid', ''));
+            $origAppid = PaymentService::resolveExpectedAppid($cfg);
+            $seededWxConfig = false;
+            $mchid = $origMchid !== '' ? $origMchid : '1900000109';
+            $appid = $origAppid !== '' ? $origAppid : 'wx_test_appid';
+            if ($origMchid === '' || $origAppid === '') {
+                $seededWxConfig = true;
+                foreach (['wxpay_mchid' => $mchid, 'wxpay_appid' => $appid] as $ck => $cv) {
+                    $exCfg = Db::name('system_configs')->where('config_key', $ck)->find();
+                    if ($exCfg) {
+                        Db::name('system_configs')->where('config_key', $ck)->update(['config_value' => $cv, 'updated_at' => $now]);
+                    } else {
+                        Db::name('system_configs')->insert(['config_group' => 'payment', 'config_key' => $ck, 'config_value' => $cv, 'value_type' => 'string', 'is_encrypted' => 0, 'created_at' => $now, 'updated_at' => $now]);
+                    }
+                }
+                \think\facade\Cache::store('redis')->delete('sys:cfg:' . 'wxpay_mchid');
+                \think\facade\Cache::store('redis')->delete('sys:cfg:' . 'wxpay_appid');
+                \think\facade\Cache::store('redis')->delete('sys:cfg:' . 'wechat_miniapp_appid');
+                $cfg->clearAllCache();
+            }
 
             $storeId = (int) Db::name('stores')->insertGetId([
                 'store_code' => 'ST-LATE-' . $suffix,
@@ -354,12 +372,12 @@ class V144DatabaseIntegrationTest extends TestCase
             $this->assertSame('CANCELLED', $orderRow['status']);
 
             $alertCount = Db::name('erp_alert_records')
-                ->where('biz_no', $orderNo)
+                ->whereIn('biz_no', [$orderNo, $outTradeNo])
                 ->where('alert_type', 'PAYMENT_LATE_ON_CANCELLED_ORDER')
                 ->count();
             $this->assertGreaterThanOrEqual(1, $alertCount);
         } finally {
-            Db::name('erp_alert_records')->where('biz_no', $orderNo)->delete();
+            Db::name('erp_alert_records')->whereIn('biz_no', [$orderNo, $outTradeNo])->delete();
             if ($paymentId > 0) {
                 Db::name('payment_orders')->where('id', $paymentId)->delete();
             }
@@ -368,6 +386,11 @@ class V144DatabaseIntegrationTest extends TestCase
             }
             if ($storeId > 0) {
                 Db::name('stores')->where('id', $storeId)->delete();
+            }
+            if (!empty($seededWxConfig)) {
+                Db::name('system_configs')->where('config_key', 'wxpay_mchid')->update(['config_value' => $origMchid, 'updated_at' => $now]);
+                Db::name('system_configs')->where('config_key', 'wxpay_appid')->update(['config_value' => $origAppid, 'updated_at' => $now]);
+                (new SystemConfigService())->clearAllCache();
             }
         }
     }

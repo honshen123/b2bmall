@@ -62,7 +62,7 @@ final class JushuitanStage2OrderUploadTest extends TestCase
         $this->assertSame('WAIT_SELLER_SEND_GOODS', $payload['shop_status']);
         $this->assertSame(1280.0, $payload['pay_amount']);
         $this->assertSame(20.0, $payload['freight']);
-        $this->assertSame('50001', $payload['items'][0]['outer_oi_id']);
+        $this->assertSame('B2B202611260001-50001', $payload['items'][0]['outer_oi_id']);
         $this->assertSame('JST-SKU-201', $payload['items'][0]['sku_id']);
         $this->assertSame('42000020261126888888', $payload['pay']['outer_pay_id']);
         $this->assertSame(1280.0, $payload['pay']['amount']);

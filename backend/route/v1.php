@@ -108,22 +108,22 @@ Route::group('api/v1', function (): void {
 
         Route::group('', function (): void {
             Route::post('auth/logout', 'v1.h5.AuthController/logout');
-            Route::get('stores', 'v1.h5.StoreController/index');
-            Route::get('categories', 'v1.h5.CatalogController/categories');
+            Route::get('stores', 'v1.h5.StoreController/index')->middleware([[RbacPermissionMiddleware::class, 'h5:store:view']]);
+            Route::get('categories', 'v1.h5.CatalogController/categories')->middleware([[RbacPermissionMiddleware::class, 'h5:product:view']]);
             Route::post('upload', 'v1.common.UploadController/upload')->middleware([[RateLimitMiddleware::class, 30, 60]]);
 
             Route::group('stores/:storeId', function (): void {
-                Route::get('products', 'v1.h5.CatalogController/products');
-                Route::get('cart', 'v1.h5.CartController/index');
-                Route::post('cart/items', 'v1.h5.CartController/addItem');
-                Route::put('cart/items/:id', 'v1.h5.CartController/updateItem');
-                Route::delete('cart/items/:id', 'v1.h5.CartController/removeItem');
+                Route::get('products', 'v1.h5.CatalogController/products')->middleware([[RbacPermissionMiddleware::class, 'h5:product:view']]);
+                Route::get('cart', 'v1.h5.CartController/index')->middleware([[RbacPermissionMiddleware::class, 'h5:cart:edit']]);
+                Route::post('cart/items', 'v1.h5.CartController/addItem')->middleware([[RbacPermissionMiddleware::class, 'h5:cart:edit']]);
+                Route::put('cart/items/:id', 'v1.h5.CartController/updateItem')->middleware([[RbacPermissionMiddleware::class, 'h5:cart:edit']]);
+                Route::delete('cart/items/:id', 'v1.h5.CartController/removeItem')->middleware([[RbacPermissionMiddleware::class, 'h5:cart:edit']]);
 
                 Route::get('picking-lists', 'v1.h5.PickingListController/index')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:history']]);
                 Route::get('picking-lists/:id', 'v1.h5.PickingListController/detail')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:history']]);
                 Route::post('picking-lists', 'v1.h5.PickingListController/submit')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:publish'], [IdempotencyMiddleware::class, 10], [OperationLogMiddleware::class, 'picking']]);
                 Route::post('picking-lists/:id/items/:itemId/replace', 'v1.h5.PickingListController/replaceItem')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:replace'], [IdempotencyMiddleware::class, 5], [OperationLogMiddleware::class, 'picking']]);
-                Route::post('picking-lists/:id/withdraw', 'v1.h5.PickingListController/withdraw')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:publish'], [IdempotencyMiddleware::class, 5], [OperationLogMiddleware::class, 'picking']]);
+                Route::post('picking-lists/:id/withdraw', 'v1.h5.PickingListController/withdraw')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:withdraw'], [IdempotencyMiddleware::class, 5], [OperationLogMiddleware::class, 'picking']]);
                 Route::get('picking-lists/:id/logs', 'v1.h5.PickingListController/logs')->middleware([[RbacPermissionMiddleware::class, 'h5:picking:history']]);
                 // 门店历史订单、售后记录与采购统计看板
                 Route::get('orders', 'v1.h5.StoreBoardController/orders')->middleware([[RbacPermissionMiddleware::class, 'h5:order:view']]);
@@ -144,7 +144,7 @@ Route::group('api/v1', function (): void {
 
             // 门店与审核
             Route::get('stores', 'v1.admin.StoreController/index')->middleware([[RbacPermissionMiddleware::class, 'store:list']]);
-            Route::get('stores/:id', 'v1.admin.StoreController/detail')->middleware([[RbacPermissionMiddleware::class, 'store:list']]);
+            Route::get('stores/:id', 'v1.admin.StoreController/detail')->middleware([[RbacPermissionMiddleware::class, 'store:view']]);
             Route::post('stores/:id/audit', 'v1.admin.StoreController/audit')->middleware([[RbacPermissionMiddleware::class, 'store:audit'], [OperationLogMiddleware::class, 'store_audit']]);
             Route::post('stores', 'v1.admin.StoreController/create')->middleware([[RbacPermissionMiddleware::class, 'store:create'], [OperationLogMiddleware::class, 'store']]);
             Route::put('stores/:id', 'v1.admin.StoreController/update')->middleware([[RbacPermissionMiddleware::class, 'store:edit'], [OperationLogMiddleware::class, 'store']]);
@@ -158,10 +158,10 @@ Route::group('api/v1', function (): void {
             Route::put('categories/:id', 'v1.admin.CategoryController/update')->middleware([[RbacPermissionMiddleware::class, 'product:category'], [OperationLogMiddleware::class, 'category']]);
 
             Route::get('products', 'v1.admin.ProductController/index')->middleware([[RbacPermissionMiddleware::class, 'product:list']]);
-            Route::get('products/:id', 'v1.admin.ProductController/detail')->middleware([[RbacPermissionMiddleware::class, 'product:list']]);
-            Route::post('products', 'v1.admin.ProductController/create')->middleware([[RbacPermissionMiddleware::class, 'product:write'], [OperationLogMiddleware::class, 'product']]);
-            Route::put('products/:id', 'v1.admin.ProductController/update')->middleware([[RbacPermissionMiddleware::class, 'product:write'], [OperationLogMiddleware::class, 'product']]);
-            Route::post('products/:id/status', 'v1.admin.ProductController/toggleStatus')->middleware([[RbacPermissionMiddleware::class, 'product:write'], [OperationLogMiddleware::class, 'product']]);
+            Route::get('products/:id', 'v1.admin.ProductController/detail')->middleware([[RbacPermissionMiddleware::class, 'product:view']]);
+            Route::post('products', 'v1.admin.ProductController/create')->middleware([[RbacPermissionMiddleware::class, 'product:create'], [OperationLogMiddleware::class, 'product']]);
+            Route::put('products/:id', 'v1.admin.ProductController/update')->middleware([[RbacPermissionMiddleware::class, 'product:update'], [OperationLogMiddleware::class, 'product']]);
+            Route::post('products/:id/status', 'v1.admin.ProductController/toggleStatus')->middleware([[RbacPermissionMiddleware::class, 'product:publish'], [OperationLogMiddleware::class, 'product']]);
             Route::post('erp/sku-mappings', 'v1.admin.ProductController/bindErpMapping')->middleware([[RbacPermissionMiddleware::class, 'erp:mappings'], [OperationLogMiddleware::class, 'erp_mapping']]);
 
             Route::get('store-prices', 'v1.admin.StorePriceController/index')->middleware([[RbacPermissionMiddleware::class, 'product:agreement_price']]);
@@ -182,18 +182,18 @@ Route::group('api/v1', function (): void {
 
             // 订单管理
             Route::get('orders', 'v1.admin.OrderController/index')->middleware([[RbacPermissionMiddleware::class, 'order:list']]);
-            Route::get('orders/:id', 'v1.admin.OrderController/detail')->middleware([[RbacPermissionMiddleware::class, 'order:list']]);
+            Route::get('orders/:id', 'v1.admin.OrderController/detail')->middleware([[RbacPermissionMiddleware::class, 'order:view']]);
             Route::post('orders/:id/remark', 'v1.admin.OrderController/updateRemark')->middleware([[RbacPermissionMiddleware::class, 'order:remark'], [OperationLogMiddleware::class, 'order']]);
             Route::post('orders/:id/cancel', 'v1.admin.OrderController/cancel')->middleware([[RbacPermissionMiddleware::class, 'order:cancel'], [OperationLogMiddleware::class, 'order_cancel']]);
 
 
 
             // 6表多包裹发货、售后审核/签收/微信退款与财务线下运费补偿
-            Route::get('orders/:id/shipments', 'v1.admin.FulfillmentAfterSaleAdminController/orderShipments')->middleware([[RbacPermissionMiddleware::class, 'order:list']]);
+            Route::get('orders/:id/shipments', 'v1.admin.FulfillmentAfterSaleAdminController/orderShipments')->middleware([[RbacPermissionMiddleware::class, 'order:view']]);
             Route::post('orders/:id/shipments', 'v1.admin.FulfillmentAfterSaleAdminController/manualShip')->middleware([[RbacPermissionMiddleware::class, 'order:ship'], [OperationLogMiddleware::class, 'order_ship']]);
 
             Route::get('after-sales', 'v1.admin.FulfillmentAfterSaleAdminController/listAfterSales')->middleware([[RbacPermissionMiddleware::class, 'aftersale:list']]);
-            Route::get('after-sales/:id', 'v1.admin.FulfillmentAfterSaleAdminController/afterSaleDetail')->middleware([[RbacPermissionMiddleware::class, 'aftersale:list']]);
+            Route::get('after-sales/:id', 'v1.admin.FulfillmentAfterSaleAdminController/afterSaleDetail')->middleware([[RbacPermissionMiddleware::class, 'aftersale:view']]);
             Route::post('after-sales/:id/audit', 'v1.admin.FulfillmentAfterSaleAdminController/auditAfterSale')->middleware([[RbacPermissionMiddleware::class, 'aftersale:audit'], [OperationLogMiddleware::class, 'aftersale']]);
             Route::post('after-sales/:id/receive', 'v1.admin.FulfillmentAfterSaleAdminController/warehouseReceive')->middleware([[RbacPermissionMiddleware::class, 'aftersale:warehouse_receive'], [OperationLogMiddleware::class, 'aftersale']]);
             Route::post('after-sales/:id/refund', 'v1.admin.FulfillmentAfterSaleAdminController/triggerRefund')->middleware([[RbacPermissionMiddleware::class, 'aftersale:refund'], [OperationLogMiddleware::class, 'refund']]);

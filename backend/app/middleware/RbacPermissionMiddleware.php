@@ -32,6 +32,11 @@ class RbacPermissionMiddleware
         'inventory:logs' => ['stock:logs'],
         'aftersale:receive' => ['aftersale:warehouse_receive'],
         'aftersale:reject' => ['aftersale:audit'],
+        'aftersale:view' => ['aftersale:list'],
+        'product:view' => ['product:list'],
+        'order:view' => ['order:list'],
+        'order:erp_retry' => ['erp:orders'],
+        'erp:orders' => ['order:erp_retry'],
     ];
 
     public function handle(Request $request, Closure $next, string $permissionCode = ''): Response

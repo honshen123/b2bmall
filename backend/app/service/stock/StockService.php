@@ -364,74 +364,97 @@ final class StockService
         int $erpTs = 0,
         ?string $erpModified = null
     ): array {
-        return Db::transaction(function () use ($warehouseId, $skuId, $erpSkuId, $erpReportedQty, $batchNo, $erpTs, $erpModified): array {
-            $now = date('Y-m-d H:i:s');
-            $stock = Db::name('sku_stocks')
-                ->where('warehouse_id', $warehouseId)
-                ->where('sku_id', $skuId)
-                ->lock(true)
-                ->find();
+        $attempt = 0;
+        while (true) {
+            try {
+                return Db::transaction(function () use ($warehouseId, $skuId, $erpSkuId, $erpReportedQty, $batchNo, $erpTs, $erpModified): array {
+                    $now = date('Y-m-d H:i:s');
+                    $stock = Db::name('sku_stocks')
+                        ->where('warehouse_id', $warehouseId)
+                        ->where('sku_id', $skuId)
+                        ->lock(true)
+                        ->find();
 
-            // V14.6 快照版本单调与缺版本保护：
-            $rawMod = trim((string) ($erpModified ?? ''));
-            $incomingModTs = ($rawMod !== '' && strtotime($rawMod) !== false) ? strtotime($rawMod) : 0;
-            $validMod = $incomingModTs > 0 ? date('Y-m-d H:i:s', $incomingModTs) : null;
-            $hasIncomingVersion = ($erpTs > 0 || $incomingModTs > 0);
+                    // V14.7 快照版本单调、缺版本与不可比较版本保护：
+                    $rawMod = trim((string) ($erpModified ?? ''));
+                    $incomingModTs = ($rawMod !== '' && strtotime($rawMod) !== false) ? strtotime($rawMod) : 0;
+                    $validMod = $incomingModTs > 0 ? date('Y-m-d H:i:s', $incomingModTs) : null;
+                    $hasIncomingVersion = ($erpTs > 0 || $incomingModTs > 0);
 
-            if ($stock) {
-                $lastTs = (int) ($stock['erp_last_ts'] ?? 0);
-                $lastModRaw = trim((string) ($stock['erp_last_modified'] ?? ''));
-                $lastModTs = ($lastModRaw !== '' && strtotime($lastModRaw) !== false) ? strtotime($lastModRaw) : 0;
-                $hasExistingVersion = ($lastTs > 0 || $lastModTs > 0);
+                    if ($stock) {
+                        $lastTs = (int) ($stock['erp_last_ts'] ?? 0);
+                        $lastModRaw = trim((string) ($stock['erp_last_modified'] ?? ''));
+                        $lastModTs = ($lastModRaw !== '' && strtotime($lastModRaw) !== false) ? strtotime($lastModRaw) : 0;
+                        $hasExistingVersion = ($lastTs > 0 || $lastModTs > 0);
 
-                if ($hasExistingVersion && !$hasIncomingVersion) {
-                    return [
-                        'sku_id'            => $skuId,
-                        'diff_qty'          => 0,
-                        'new_available_qty' => (int) $stock['available_qty'],
-                        'status'            => 'MISSING_VERSION_SKIPPED',
-                        'skipped'           => true,
-                    ];
-                }
-                if ($erpTs > 0 && $lastTs > 0) {
-                    if ($erpTs < $lastTs) {
-                        return [
-                            'sku_id'            => $skuId,
-                            'diff_qty'          => 0,
-                            'new_available_qty' => (int) $stock['available_qty'],
-                            'status'            => 'STALE_SNAPSHOT_SKIPPED',
-                            'skipped'           => true,
-                        ];
+                        if ($hasExistingVersion && !$hasIncomingVersion) {
+                            return [
+                                'sku_id'            => $skuId,
+                                'diff_qty'          => 0,
+                                'new_available_qty' => (int) $stock['available_qty'],
+                                'status'            => 'MISSING_VERSION_SKIPPED',
+                                'skipped'           => true,
+                            ];
+                        }
+                        if ($lastTs > 0 && $erpTs === 0 && $lastModTs === 0) {
+                            return [
+                                'sku_id'            => $skuId,
+                                'diff_qty'          => 0,
+                                'new_available_qty' => (int) $stock['available_qty'],
+                                'status'            => 'MISSING_VERSION_SKIPPED',
+                                'skipped'           => true,
+                            ];
+                        }
+                        if ($erpTs > 0 && $lastTs > 0) {
+                            if ($erpTs < $lastTs) {
+                                return [
+                                    'sku_id'            => $skuId,
+                                    'diff_qty'          => 0,
+                                    'new_available_qty' => (int) $stock['available_qty'],
+                                    'status'            => 'STALE_SNAPSHOT_SKIPPED',
+                                    'skipped'           => true,
+                                ];
+                            }
+                            if ($erpTs === $lastTs) {
+                                return [
+                                    'sku_id'            => $skuId,
+                                    'diff_qty'          => 0,
+                                    'new_available_qty' => (int) $stock['available_qty'],
+                                    'status'            => 'DUPLICATE_VERSION_SKIPPED',
+                                    'skipped'           => true,
+                                    'idempotent'        => true,
+                                ];
+                            }
+                        } elseif ($erpTs === 0 && $incomingModTs > 0 && $lastModTs > 0 && $incomingModTs <= $lastModTs) {
+                            return [
+                                'sku_id'            => $skuId,
+                                'diff_qty'          => 0,
+                                'new_available_qty' => (int) $stock['available_qty'],
+                                'status'            => $incomingModTs < $lastModTs ? 'STALE_SNAPSHOT_SKIPPED' : 'DUPLICATE_VERSION_SKIPPED',
+                                'skipped'           => true,
+                                'idempotent'        => $incomingModTs === $lastModTs,
+                            ];
+                        }
                     }
-                    if ($erpTs === $lastTs) {
-                        return [
-                            'sku_id'            => $skuId,
-                            'diff_qty'          => 0,
-                            'new_available_qty' => (int) $stock['available_qty'],
-                            'status'            => 'DUPLICATE_VERSION_SKIPPED',
-                            'skipped'           => true,
-                            'idempotent'        => true,
-                        ];
-                    }
-                } elseif ($erpTs === 0 && $incomingModTs > 0 && $lastModTs > 0 && $incomingModTs <= $lastModTs) {
-                    return [
-                        'sku_id'            => $skuId,
-                        'diff_qty'          => 0,
-                        'new_available_qty' => (int) $stock['available_qty'],
-                        'status'            => $incomingModTs < $lastModTs ? 'STALE_SNAPSHOT_SKIPPED' : 'DUPLICATE_VERSION_SKIPPED',
-                        'skipped'           => true,
-                        'idempotent'        => $incomingModTs === $lastModTs,
-                    ];
-                }
-            }
-            $erpModified = $validMod;
+                    $erpModified = $validMod;
 
-            $beforeAvail = $stock ? (int) $stock['available_qty'] : 0;
-            $reserved = $stock ? (int) $stock['reserved_qty'] : 0;
-            $confirmed = $stock ? (int) $stock['confirmed_qty'] : 0;
+                    $beforeAvail = $stock ? (int) $stock['available_qty'] : 0;
+                    $reserved = $stock ? (int) $stock['reserved_qty'] : 0;
+                    $confirmed = $stock ? (int) $stock['confirmed_qty'] : 0;
+                    // 仅扣除尚未推送到 ERP 的已确认占用，避免重复扣减 ERP 已锁定的 order_lock
+                    $pushedConfirmed = (int) Db::name('stock_reservations')
+                        ->alias('sr')
+                        ->join('orders o', 'o.id = sr.order_id')
+                        ->where('sr.warehouse_id', $warehouseId)
+                        ->where('sr.sku_id', $skuId)
+                        ->where('sr.status', 'CONFIRMED')
+                        ->whereNotNull('o.erp_order_id')
+                        ->where('o.erp_order_id', '<>', '')
+                        ->sum('sr.qty');
+                    $effectiveConfirmed = max(0, $confirmed - $pushedConfirmed);
 
-            $diff = $erpReportedQty - ($beforeAvail + $reserved + $confirmed);
-            $newAvail = max(0, $erpReportedQty - $reserved - $confirmed);
+                    $diff = $erpReportedQty - ($beforeAvail + $reserved + $effectiveConfirmed);
+                    $newAvail = max(0, $erpReportedQty - $reserved - $effectiveConfirmed);
 
             if ($stock) {
                 $updateData = [
@@ -502,8 +525,24 @@ final class StockService
                 'updated_at'          => $now,
             ]);
 
-            return ['sku_id' => $skuId, 'diff_qty' => $diff, 'new_available_qty' => $newAvail, 'status' => $status];
-        });
+                    return ['sku_id' => $skuId, 'diff_qty' => $diff, 'new_available_qty' => $newAvail, 'status' => $status];
+                });
+            } catch (\Throwable $e) {
+                $attempt++;
+                $msg = $e->getMessage();
+                $retryable = str_contains($msg, '1062')
+                    || str_contains($msg, 'SQLSTATE[23000]')
+                    || stripos($msg, 'Duplicate entry') !== false
+                    || str_contains($msg, '1213')
+                    || str_contains($msg, '1205')
+                    || str_contains($msg, 'SQLSTATE[40001]')
+                    || stripos($msg, 'Deadlock found') !== false;
+                if ($attempt >= 3 || !$retryable) {
+                    throw $e;
+                }
+                usleep($attempt * 30000);
+            }
+        }
     }
 
     private function writeStockLog(

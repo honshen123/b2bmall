@@ -5,12 +5,31 @@ declare(strict_types=1);
 namespace app\integration\Jushuitan\Repository;
 
 use think\facade\Db;
+use Throwable;
 
 /**
- * 聚水潭同步任务、脱敏审计日志、幂等事件与收件箱仓储层
+ * 聚水潭同步任务、原子租约状态机、脱敏审计日志与告警仓储层（V14.7）
  */
 final class JushuitanSyncTaskRepository
 {
+    public const STATUS_PENDING        = 'PENDING';
+    public const STATUS_RUNNING        = 'RUNNING';
+    public const STATUS_SUCCESS        = 'SUCCESS';
+    public const STATUS_FAILED         = 'FAILED';
+    public const STATUS_RETRY_WAIT     = 'RETRY_WAIT';
+    public const STATUS_TIMEOUT_VERIFY = 'TIMEOUT_VERIFY';
+    public const STATUS_MANUAL_VERIFY  = 'MANUAL_VERIFY';
+
+    public const ALL_ORDER_TASK_STATUSES = [
+        self::STATUS_PENDING,
+        self::STATUS_RUNNING,
+        self::STATUS_SUCCESS,
+        self::STATUS_FAILED,
+        self::STATUS_RETRY_WAIT,
+        self::STATUS_TIMEOUT_VERIFY,
+        self::STATUS_MANUAL_VERIFY,
+    ];
+
     private const SENSITIVE_FIELDS = ['app_secret', 'access_token', 'refresh_token', 'sign', 'authorization'];
 
     /**
@@ -58,7 +77,7 @@ final class JushuitanSyncTaskRepository
     }
 
     /**
-     * 幂等创建同步任务（存在则返回既有任务记录）
+     * 幂等创建同步任务（数据库 uk_idempotency_key + uk_env_type_biz 双唯一约束防并发重复）
      */
     public function upsertTask(
         int $integrationId,
@@ -70,29 +89,204 @@ final class JushuitanSyncTaskRepository
         array $snapshot = [],
         int $maxRetry = 5
     ): array {
-        $existing = Db::name('erp_sync_tasks')->where('idempotency_key', $idempotencyKey)->find();
+        $envNorm = strtolower($env);
+        $typeNorm = strtoupper($taskType);
+
+        $existing = Db::name('erp_sync_tasks')
+            ->where('idempotency_key', $idempotencyKey)
+            ->find();
         if ($existing) {
             return $existing;
         }
 
-        $now = date('Y-m-d H:i:s');
-        $id = (int) Db::name('erp_sync_tasks')->insertGetId([
-            'integration_id'        => $integrationId,
-            'env'                   => strtolower($env),
-            'task_type'             => strtoupper($taskType),
-            'biz_id'                => $bizId,
-            'biz_no'                => $bizNo,
-            'idempotency_key'       => $idempotencyKey,
-            'task_status'           => 'PENDING',
-            'retry_count'           => 0,
-            'max_retry_count'       => $maxRetry,
-            'next_retry_at'         => $now,
-            'payload_snapshot_json' => json_encode($snapshot, JSON_UNESCAPED_UNICODE),
-            'created_at'            => $now,
-            'updated_at'            => $now,
-        ]);
+        $existingByBiz = Db::name('erp_sync_tasks')
+            ->where('env', $envNorm)
+            ->where('task_type', $typeNorm)
+            ->where('biz_id', $bizId)
+            ->find();
+        if ($existingByBiz) {
+            return $existingByBiz;
+        }
 
-        return Db::name('erp_sync_tasks')->where('id', $id)->find() ?: ['id' => $id];
+        $now = date('Y-m-d H:i:s');
+        try {
+            $id = (int) Db::name('erp_sync_tasks')->insertGetId([
+                'integration_id'        => $integrationId,
+                'env'                   => $envNorm,
+                'task_type'             => $typeNorm,
+                'biz_id'                => $bizId,
+                'biz_no'                => $bizNo,
+                'idempotency_key'       => $idempotencyKey,
+                'task_status'           => self::STATUS_PENDING,
+                'retry_count'           => 0,
+                'max_retry_count'       => $maxRetry,
+                'next_retry_at'         => $now,
+                'payload_snapshot_json' => json_encode($snapshot, JSON_UNESCAPED_UNICODE),
+                'created_at'            => $now,
+                'updated_at'            => $now,
+            ]);
+
+            return Db::name('erp_sync_tasks')->where('id', $id)->find() ?: ['id' => $id];
+        } catch (Throwable $e) {
+            $msg = $e->getMessage();
+            if (str_contains($msg, '1062') || str_contains($msg, 'SQLSTATE[23000]') || stripos($msg, 'Duplicate entry') !== false) {
+                $row = Db::name('erp_sync_tasks')->where('idempotency_key', $idempotencyKey)->find()
+                    ?: Db::name('erp_sync_tasks')->where('env', $envNorm)->where('task_type', $typeNorm)->where('biz_id', $bizId)->find();
+                if ($row) {
+                    return $row;
+                }
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * 原子条件更新抢占任务进入 RUNNING 状态（严禁先读后无条件更新）
+     * 仅允许处于 $allowedFromStatuses 的任务成功转入 RUNNING，同时写入 lease_owner / lease_token / lease_expires_at。
+     *
+     * @param string[] $allowedFromStatuses
+     */
+    public function claimTaskForRunning(
+        int $taskId,
+        string $leaseOwner,
+        string $leaseToken,
+        int $leaseSeconds = 60,
+        array $allowedFromStatuses = [self::STATUS_PENDING, self::STATUS_RETRY_WAIT]
+    ): bool {
+        if ($taskId <= 0 || $leaseToken === '' || $leaseSeconds <= 0 || empty($allowedFromStatuses)) {
+            return false;
+        }
+
+        $nowTs = time();
+        $now = date('Y-m-d H:i:s', $nowTs);
+        $expiresAt = date('Y-m-d H:i:s', $nowTs + $leaseSeconds);
+
+        $affected = Db::name('erp_sync_tasks')
+            ->where('id', $taskId)
+            ->whereIn('task_status', array_values($allowedFromStatuses))
+            ->update([
+                'task_status'      => self::STATUS_RUNNING,
+                'lease_owner'      => mb_substr($leaseOwner, 0, 64),
+                'lease_token'      => mb_substr($leaseToken, 0, 64),
+                'lease_expires_at' => $expiresAt,
+                'running_started_at' => $now,
+                'version'          => Db::raw('version + 1'),
+                'updated_at'       => $now,
+            ]);
+
+        return (int) $affected === 1;
+    }
+
+    /**
+     * 判断 RUNNING 任务租约是否仍在有效期内
+     */
+    public function isTaskLeaseActive(array $task, ?int $nowTs = null): bool
+    {
+        if ((string) ($task['task_status'] ?? '') !== self::STATUS_RUNNING) {
+            return false;
+        }
+        $expiresRaw = trim((string) ($task['lease_expires_at'] ?? ''));
+        if ($expiresRaw === '') {
+            return false;
+        }
+        $expTs = strtotime($expiresRaw);
+        if ($expTs === false) {
+            return false;
+        }
+        return $expTs > ($nowTs ?? time());
+    }
+
+    /**
+     * 原子条件将已超过租约期限的 RUNNING 任务转入 TIMEOUT_VERIFY（禁止直接重推）
+     */
+    public function transitionExpiredRunningToTimeoutVerify(int $taskId, ?string $now = null): bool
+    {
+        if ($taskId <= 0) {
+            return false;
+        }
+        $nowStr = $now ?? date('Y-m-d H:i:s');
+
+        $affected = Db::name('erp_sync_tasks')
+            ->where('id', $taskId)
+            ->where('task_status', self::STATUS_RUNNING)
+            ->where(static function ($q) use ($nowStr): void {
+                $q->whereNull('lease_expires_at')
+                    ->whereOr('lease_expires_at', '<=', $nowStr);
+            })
+            ->update([
+                'task_status'      => self::STATUS_TIMEOUT_VERIFY,
+                'lease_owner'      => null,
+                'lease_token'      => null,
+                'lease_expires_at' => null,
+                'last_error_code'  => 'RUNNING_LEASE_EXPIRED',
+                'last_error_msg'   => 'RUNNING任务租约已过期，已强制转入TIMEOUT_VERIFY等待查单核实',
+                'version'          => Db::raw('version + 1'),
+                'updated_at'       => $nowStr,
+            ]);
+
+        return (int) $affected === 1;
+    }
+
+    /**
+     * 原子续租数据库 RUNNING 租约（必须同时匹配 task_status=RUNNING 与当前 lease_token）
+     */
+    public function renewTaskLease(int $taskId, string $leaseToken, int $leaseSeconds = 60): bool
+    {
+        if ($taskId <= 0 || $leaseToken === '' || $leaseSeconds <= 0) {
+            return false;
+        }
+        $nowTs = time();
+        $now = date('Y-m-d H:i:s', $nowTs);
+        $expiresAt = date('Y-m-d H:i:s', $nowTs + $leaseSeconds);
+
+        $affected = Db::name('erp_sync_tasks')
+            ->where('id', $taskId)
+            ->where('task_status', self::STATUS_RUNNING)
+            ->where('lease_token', $leaseToken)
+            ->update([
+                'lease_expires_at' => $expiresAt,
+                'version'          => Db::raw('version + 1'),
+                'updated_at'       => $now,
+            ]);
+
+        return (int) $affected === 1;
+    }
+
+    /**
+     * 校验数据库任务租约是否仍由当前 Worker 合法持有
+     */
+    public function isLeaseOwnedBy(int $taskId, string $leaseToken): bool
+    {
+        if ($taskId <= 0 || $leaseToken === '') {
+            return false;
+        }
+        $row = Db::name('erp_sync_tasks')
+            ->where('id', $taskId)
+            ->where('task_status', self::STATUS_RUNNING)
+            ->where('lease_token', $leaseToken)
+            ->find();
+
+        return $row !== null && $this->isTaskLeaseActive($row);
+    }
+
+    /**
+     * 租约保护下的条件状态回写：仅当任务仍由当前 leaseToken 持有时才允许更新
+     *
+     * @param array<string, mixed> $fields
+     */
+    public function updateTaskWithLeaseGuard(int $taskId, string $leaseToken, array $fields): bool
+    {
+        if ($taskId <= 0 || $leaseToken === '') {
+            return false;
+        }
+        $fields['version'] = Db::raw('version + 1');
+        $affected = Db::name('erp_sync_tasks')
+            ->where('id', $taskId)
+            ->where('task_status', self::STATUS_RUNNING)
+            ->where('lease_token', $leaseToken)
+            ->update($fields);
+
+        return (int) $affected === 1;
     }
 
     public function raiseReauthAlert(string $env, string $title, string $detail): void

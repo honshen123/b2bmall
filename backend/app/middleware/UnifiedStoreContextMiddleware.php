@@ -33,7 +33,12 @@ class UnifiedStoreContextMiddleware
             throw new BusinessException(ErrorCode::FORBIDDEN, '该共享接口仅限小程序与H5配货端调用', null, 403);
         }
 
-        $headerStoreId = (int) $request->header('X-Store-Id', $request->param('store_id', 0));
+        $rawHeaderStoreId = (int) $request->header('X-Store-Id', 0);
+        $rawParamStoreId = (int) $request->param('store_id', 0);
+        if ($rawHeaderStoreId > 0 && $rawParamStoreId > 0 && $rawHeaderStoreId !== $rawParamStoreId) {
+            throw new BusinessException(ErrorCode::STORE_ISOLATION_DENIED, '请求头与参数中的门店ID冲突，拒绝跨门店访问', null, 403);
+        }
+        $headerStoreId = $rawHeaderStoreId > 0 ? $rawHeaderStoreId : $rawParamStoreId;
         $jwtStoreId = (int) ($claims['store_id'] ?? 0);
         $actorId = (int) $claims['actor_id'];
         $isSuper = ((int) ($claims['is_super'] ?? 0)) === 1;

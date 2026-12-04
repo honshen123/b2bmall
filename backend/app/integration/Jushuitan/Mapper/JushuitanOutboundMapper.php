@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace app\integration\Jushuitan\Mapper;
 
 /**
- * 聚水潭出库发货与物流消息映射器（V14.6 生产级多包裹与明细强校验版）
+ * 聚水潭出库发货与物流消息映射器（V14.7 稳定包裹标识与多包裹明细强校验版）
  * 官方文档参考：
  * 1. 消息推送 method=logistics.upload / sync_shipped (https://openweb.jushuitan.com/message-doc?docType=shipped&docId=sync_shipped)
  * 2. 销售出库查询 /open/orders/out/simple/query (https://openweb.jushuitan.com/dev-doc?docType=8&docId=34)
  *
- * V14.6 严格约束：
+ * V14.7 严格约束：
+ * - 优先使用 ERP 官方稳定包裹 ID (erp_package_id / package_id / sub_io_id / pack_id / wms_package_id)；
+ * - 优先使用 ERP 官方稳定出库明细 ID (ioi_id / out_item_id / oi_id)；
+ * - 严禁使用数组下标生成备用包裹 ID 作为长期幂等标识（避免回调乱序导致错绑）；
+ * - 缺少稳定包裹标识时在映射结构中显式标记，由服务层转入 PENDING_VERIFY 待核实流程；
  * - 严格区分商城外部明细关联 ID (outer_oi_id) 与聚水潭内部明细 ID (oi_id / ioi_id)，绝不混用；
  * - 保留原始整型发货数量 qty，严禁使用 max(1, qty) 掩盖 <=0 的非法数量；
- * - 完整解析多包裹结构 packages[] / ClusterInfos[]，支持每个包裹独立携带 erp_package_id 与商品明细 items[]；
  * - 缺少商品明细时严禁默认 is_all_shipped = true；
  * - 终态与不可回退状态保护：CANCELLED / REFUNDED / CLOSED / PARTIAL_RECEIVED / RECEIVED / COMPLETED / SHIPPED。
  */
@@ -68,30 +71,32 @@ final class JushuitanOutboundMapper
         // 1. 解析顶层商品明细（严格保留原始 qty，分离 outer_oi_id 与 erp_oi_id/erp_out_item_id）
         $topItems = $this->normalizeItems(is_array($payload['items'] ?? null) ? $payload['items'] : []);
 
-        // 2. 解析多包裹结构：支持显式 packages[]、官方 ClusterInfos[] 与主单号 + sub_tracking_nos[]
+        // 2. 解析多包裹结构：严格提取 ERP 官方稳定包裹 ID，严禁使用数组下标生成备用包裹 ID
         $packages = [];
         $trackingNos = [];
+        $hasMissingStablePackageId = false;
 
         if (!empty($payload['packages']) && is_array($payload['packages'])) {
-            foreach ($payload['packages'] as $idx => $rawPkg) {
+            foreach ($payload['packages'] as $rawPkg) {
                 if (!is_array($rawPkg)) {
                     continue;
                 }
                 $tNo = trim((string) ($rawPkg['tracking_no'] ?? $rawPkg['l_id'] ?? ''));
-                $erpPkgId = trim((string) ($rawPkg['erp_package_id'] ?? $rawPkg['package_id'] ?? $rawPkg['sub_io_id'] ?? ''));
-                if ($erpPkgId === '' && $erpOutId !== '') {
-                    $erpPkgId = sprintf('%s_P%d', $erpOutId, $idx + 1);
+                $erpPkgId = $this->extractOfficialPackageId($rawPkg);
+                if ($erpPkgId === '') {
+                    $hasMissingStablePackageId = true;
                 }
                 $pkgItems = $this->normalizeItems(is_array($rawPkg['items'] ?? null) ? $rawPkg['items'] : []);
                 if ($tNo !== '') {
                     $trackingNos[] = $tNo;
                 }
                 $packages[] = [
-                    'erp_package_id'    => $erpPkgId,
-                    'tracking_no'       => $tNo,
-                    'erp_lc_id'         => trim((string) ($rawPkg['lc_id'] ?? $rawPkg['logistics_code'] ?? $lcId)),
-                    'logistics_company' => trim((string) ($rawPkg['logistics_company'] ?? $rawPkg['lc_name'] ?? $logisticsCompany)),
-                    'items'             => $pkgItems,
+                    'erp_package_id'        => $erpPkgId,
+                    'has_stable_package_id' => $erpPkgId !== '',
+                    'tracking_no'           => $tNo,
+                    'erp_lc_id'             => trim((string) ($rawPkg['lc_id'] ?? $rawPkg['logistics_code'] ?? $lcId)),
+                    'logistics_company'     => trim((string) ($rawPkg['logistics_company'] ?? $rawPkg['lc_name'] ?? $logisticsCompany)),
+                    'items'                 => $pkgItems,
                 ];
             }
         } else {
@@ -99,7 +104,7 @@ final class JushuitanOutboundMapper
                 $trackingNos[] = $mainTrackingNo;
             }
             if (!empty($payload['ClusterInfos']) && is_array($payload['ClusterInfos'])) {
-                foreach ($payload['ClusterInfos'] as $idx => $cluster) {
+                foreach ($payload['ClusterInfos'] as $cluster) {
                     if (!is_array($cluster)) {
                         continue;
                     }
@@ -108,13 +113,18 @@ final class JushuitanOutboundMapper
                         $trackingNos[] = $cTrack;
                     }
                     $cItems = $this->normalizeItems(is_array($cluster['items'] ?? null) ? $cluster['items'] : []);
-                    if (!empty($cItems) || !empty($cluster['package_id'])) {
+                    $cPkgId = $this->extractOfficialPackageId($cluster);
+                    if (!empty($cItems) || $cPkgId !== '') {
+                        if ($cPkgId === '') {
+                            $hasMissingStablePackageId = true;
+                        }
                         $packages[] = [
-                            'erp_package_id'    => trim((string) ($cluster['package_id'] ?? ($erpOutId !== '' ? sprintf('%s_C%d', $erpOutId, $idx + 1) : ''))),
-                            'tracking_no'       => $cTrack,
-                            'erp_lc_id'         => trim((string) ($cluster['lc_id'] ?? $lcId)),
-                            'logistics_company' => trim((string) ($cluster['logistics_company'] ?? $logisticsCompany)),
-                            'items'             => $cItems,
+                            'erp_package_id'        => $cPkgId,
+                            'has_stable_package_id' => $cPkgId !== '',
+                            'tracking_no'           => $cTrack,
+                            'erp_lc_id'             => trim((string) ($cluster['lc_id'] ?? $lcId)),
+                            'logistics_company'     => trim((string) ($cluster['logistics_company'] ?? $logisticsCompany)),
+                            'items'                 => $cItems,
                         ];
                     }
                 }
@@ -155,21 +165,38 @@ final class JushuitanOutboundMapper
         }
 
         return [
-            'method'            => $method,
-            'so_id'             => $soId,
-            'erp_order_id'      => $erpOrderId,
-            'erp_out_id'        => $erpOutId,
-            'erp_wms_co_id'     => $wmsCoId,
-            'erp_lc_id'         => $lcId,
-            'logistics_company' => $logisticsCompany,
-            'fulfillment_type'  => $fulfillmentType,
-            'tracking_nos'      => $trackingNos,
-            'packages'          => $packages,
-            'has_items'         => $hasItems,
-            'is_all_shipped'    => $isAllShipped,
-            'shipped_at'        => $shippedAt,
-            'items'             => $topItems,
+            'method'                        => $method,
+            'so_id'                         => $soId,
+            'erp_order_id'                  => $erpOrderId,
+            'erp_out_id'                    => $erpOutId,
+            'erp_wms_co_id'                 => $wmsCoId,
+            'erp_lc_id'                     => $lcId,
+            'logistics_company'             => $logisticsCompany,
+            'fulfillment_type'              => $fulfillmentType,
+            'tracking_nos'                  => $trackingNos,
+            'packages'                      => $packages,
+            'has_missing_stable_package_id' => $hasMissingStablePackageId,
+            'has_items'                     => $hasItems,
+            'is_all_shipped'                => $isAllShipped,
+            'shipped_at'                    => $shippedAt,
+            'items'                         => $topItems,
         ];
+    }
+
+    /**
+     * 按优先级提取聚水潭官方稳定包裹唯一标识（绝不使用数组下标兜底）
+     *
+     * @param array<string, mixed> $rawPkg
+     */
+    private function extractOfficialPackageId(array $rawPkg): string
+    {
+        foreach (['erp_package_id', 'package_id', 'sub_io_id', 'pack_id', 'wms_package_id'] as $key) {
+            $val = trim((string) ($rawPkg[$key] ?? ''));
+            if ($val !== '') {
+                return $val;
+            }
+        }
+        return '';
     }
 
     /**
@@ -183,10 +210,18 @@ final class JushuitanOutboundMapper
             if (!is_array($item)) {
                 continue;
             }
+            $erpOutItemId = '';
+            foreach (['ioi_id', 'out_item_id', 'erp_out_item_id', 'oi_id'] as $idKey) {
+                $v = trim((string) ($item[$idKey] ?? ''));
+                if ($v !== '') {
+                    $erpOutItemId = $v;
+                    break;
+                }
+            }
             $items[] = [
                 'outer_oi_id'     => trim((string) ($item['outer_oi_id'] ?? '')),
                 'erp_oi_id'       => trim((string) ($item['oi_id'] ?? '')),
-                'erp_out_item_id' => trim((string) ($item['ioi_id'] ?? $item['oi_id'] ?? '')),
+                'erp_out_item_id' => $erpOutItemId,
                 'erp_sku_id'      => trim((string) ($item['sku_id'] ?? $item['erp_sku_id'] ?? '')),
                 'shop_sku_id'     => trim((string) ($item['shop_sku_id'] ?? '')),
                 'shipped_qty'     => array_key_exists('qty', $item)

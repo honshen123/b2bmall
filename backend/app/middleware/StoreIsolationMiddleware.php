@@ -28,7 +28,13 @@ class StoreIsolationMiddleware
             }
 
             $paramStoreId = (int) $request->param('store_id', 0);
-            if ($paramStoreId > 0 && $paramStoreId !== $storeId) {
+            $routeStoreId = (int) $request->param('storeId', 0);
+            $headerStoreId = (int) $request->header('X-Store-Id', 0);
+            if (
+                ($paramStoreId > 0 && $paramStoreId !== $storeId)
+                || ($routeStoreId > 0 && $routeStoreId !== $storeId)
+                || ($headerStoreId > 0 && $headerStoreId !== $storeId)
+            ) {
                 throw new BusinessException(ErrorCode::STORE_ISOLATION_DENIED, '禁止跨门店访问数据', null, 403);
             }
 
@@ -36,9 +42,19 @@ class StoreIsolationMiddleware
         }
 
         if ($mode === 'H5') {
-            $targetStoreId = (int) $request->param('storeId', $request->param('store_id', 0));
+            $routeStoreId = (int) $request->param('storeId', 0);
+            $paramStoreId = (int) $request->param('store_id', 0);
+            $headerStoreId = (int) $request->header('X-Store-Id', 0);
+            $targetStoreId = $routeStoreId > 0 ? $routeStoreId : $paramStoreId;
             if ($targetStoreId <= 0) {
                 throw new BusinessException(ErrorCode::BAD_REQUEST, 'H5配货操作必须明确指定目标门店ID');
+            }
+            // 严禁通过混传不同 store_id 参数或 X-Store-Id 头绕过路由门店隔离
+            if (
+                ($paramStoreId > 0 && $paramStoreId !== $targetStoreId)
+                || ($headerStoreId > 0 && $headerStoreId !== $targetStoreId)
+            ) {
+                throw new BusinessException(ErrorCode::STORE_ISOLATION_DENIED, '禁止篡改门店参数跨门店访问数据', null, 403);
             }
 
             // 校验门店存在且未被冻结

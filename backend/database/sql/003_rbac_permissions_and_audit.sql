@@ -62,6 +62,20 @@ INSERT IGNORE INTO `roles` (`code`, `name`, `description`, `status`, `created_at
 ('HQ_PICKING_SUPERVISOR', '总部配货主管', '具备配货员全部权限，并可执行配货撤回、缺货替换、门店订单/售后与采购统计查看', 1, NOW(), NOW()),
 ('HQ_ADMIN', '总部运营管理员', '具备全平台运营管理与 H5 全部配货权限（不含超管账号删除与核心密钥销毁）', 1, NOW(), NOW());
 
+-- 2.5 补齐 permissions.module 业务模块分组字段（兼容 001_init_schema.sql 全新库与历史库）
+SET @col_perm_module = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'permissions' AND COLUMN_NAME = 'module'
+);
+SET @sql_perm_module = IF(
+  @col_perm_module = 0,
+  "ALTER TABLE `permissions` ADD COLUMN `module` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '所属业务模块分组' AFTER `type`",
+  'SELECT 1'
+);
+PREPARE stmt_perm_module FROM @sql_perm_module;
+EXECUTE stmt_perm_module;
+DEALLOCATE PREPARE stmt_perm_module;
+
 -- 3. 统一细粒度 RBAC 权限编码体系（PC 后台 + H5 总部配货端）
 INSERT IGNORE INTO `permissions` (`parent_id`, `code`, `name`, `type`, `module`, `sort`, `status`, `created_at`, `updated_at`) VALUES
 -- 工作台

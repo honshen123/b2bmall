@@ -245,16 +245,16 @@ final class JushuitanInventoryService
                 continue;
             }
 
-            Db::transaction(function () use ($warehouseId, $wmsCoId, $localSkuId, $mapped, $batchNo, $syncMode, $now, &$updated, &$diffCount) {
+            $this->runInventoryTxWithConcurrencyRetry(function () use ($warehouseId, $wmsCoId, $localSkuId, $mapped, $batchNo, $syncMode, $now, &$updated, &$diffCount) {
                 $stock = Db::name('sku_stocks')
                     ->where('warehouse_id', $warehouseId)
                     ->where('sku_id', $localSkuId)
                     ->lock(true)
                     ->find();
 
-                // V14.6 严格库存快照版本保护：
+                // V14.7 严格库存快照版本保护（基于官方 /open/inventory/query 的 ts 与 modified 字段）：
                 // 1. 合法化 erp_modified（格式非法视作无版本）；
-                // 2. 已有版本记录拒绝被无版本快照盲目覆盖；
+                // 2. 已有版本记录拒绝被无版本快照或不可比较版本盲目覆盖；
                 // 3. 旧版本拒绝覆盖，相同版本按幂等跳过不重复改写库存。
                 $incomingTs = (int) ($mapped['erp_ts'] ?? 0);
                 $rawMod = trim((string) ($mapped['erp_modified'] ?? ''));
@@ -271,6 +271,9 @@ final class JushuitanInventoryService
                     if ($hasExistingVersion && !$hasIncomingVersion) {
                         return; // 缺少版本信息严禁盲目覆盖已有新快照
                     }
+                    if ($lastTs > 0 && $incomingTs === 0 && $lastModTs === 0) {
+                        return; // 已有 ts 版本但新快照缺失 ts 且无基准 modified 可比，拒绝覆盖
+                    }
                     if ($incomingTs > 0 && $lastTs > 0) {
                         if ($incomingTs <= $lastTs) {
                             return; // 旧快照拒绝，相同时间戳幂等跳过
@@ -283,7 +286,10 @@ final class JushuitanInventoryService
                 $beforeAvail = (int) ($stock['available_qty'] ?? 0);
                 $localReserved = (int) ($stock['reserved_qty'] ?? 0);
                 $localConfirmed = (int) ($stock['confirmed_qty'] ?? 0);
-                $finalAvail = $this->inventoryMapper->calculateMallFinalAvailable($mapped['calc_allocatable_qty'], $localReserved + $localConfirmed);
+                // 防止重复扣减 ERP 已锁定库存：已成功推送至聚水潭(orders.erp_order_id非空)的已确认占用已计入 ERP order_lock，不得再次扣减
+                $pushedConfirmed = $this->getPushedConfirmedQty($warehouseId, $localSkuId);
+                $unpushedConfirmed = max(0, $localConfirmed - $pushedConfirmed);
+                $finalAvail = $this->inventoryMapper->calculateMallFinalAvailable($mapped['calc_allocatable_qty'], $localReserved + $unpushedConfirmed);
                 $diff = $finalAvail - $beforeAvail;
 
                 // 1. 写入全字段库存快照表 erp_inventory_snapshots
@@ -375,6 +381,51 @@ final class JushuitanInventoryService
         }
 
         return ['updated' => $updated, 'diff_count' => $diffCount];
+    }
+
+    /**
+     * 事务级并发重试：处理全量与增量并发首次插入同一 (sku_id, warehouse_id) 触发的 1062 唯一键竞争以及 1213/1205 锁竞争
+     */
+    private function runInventoryTxWithConcurrencyRetry(callable $fn, int $maxAttempts = 3): void
+    {
+        $attempt = 0;
+        while (true) {
+            try {
+                Db::transaction($fn);
+                return;
+            } catch (Throwable $e) {
+                $attempt++;
+                $msg = $e->getMessage();
+                $retryable = str_contains($msg, '1062')
+                    || str_contains($msg, 'SQLSTATE[23000]')
+                    || stripos($msg, 'Duplicate entry') !== false
+                    || str_contains($msg, '1213')
+                    || str_contains($msg, '1205')
+                    || str_contains($msg, 'SQLSTATE[40001]')
+                    || stripos($msg, 'Deadlock found') !== false;
+                if ($attempt >= $maxAttempts || !$retryable) {
+                    throw $e;
+                }
+                usleep($attempt * 30000);
+            }
+        }
+    }
+
+    /**
+     * 查询当前分仓该 SKU 已成功推送至 ERP（erp_order_id 非空）且本地仍处于 CONFIRMED 的占用数，
+     * 避免与聚水潭 /open/inventory/query 返回的 order_lock 发生重复扣减。
+     */
+    private function getPushedConfirmedQty(int $warehouseId, int $skuId): int
+    {
+        return (int) Db::name('stock_reservations')
+            ->alias('sr')
+            ->join('orders o', 'o.id = sr.order_id')
+            ->where('sr.warehouse_id', $warehouseId)
+            ->where('sr.sku_id', $skuId)
+            ->where('sr.status', 'CONFIRMED')
+            ->whereNotNull('o.erp_order_id')
+            ->where('o.erp_order_id', '<>', '')
+            ->sum('sr.qty');
     }
 
     private function getWarehouseMapping(int $integrationId, int $warehouseId): array

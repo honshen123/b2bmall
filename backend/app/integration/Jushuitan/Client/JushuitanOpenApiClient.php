@@ -83,8 +83,8 @@ final class JushuitanOpenApiClient
             'app_key'      => (string) $creds['app_key'],
             'access_token' => $accessToken,
             'timestamp'    => (string) time(),
-            'version'      => (string) ($integration['api_version'] ?: '2'),
-            'charset'      => (string) ($integration['charset'] ?: 'utf-8'),
+            'version'      => (string) (($integration['api_version'] ?? '') ?: '2'),
+            'charset'      => (string) (($integration['charset'] ?? '') ?: 'utf-8'),
             'biz'          => $bizJson,
         ];
         $formParams['sign'] = $this->signer->sign((string) $creds['app_secret'], $formParams);

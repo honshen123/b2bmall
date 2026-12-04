@@ -302,7 +302,7 @@ final class PaymentService
                     'created_at'  => $now,
                     'updated_at'  => $now,
                 ]);
-                $result = ['settled' => false, 'idempotent' => false, 'duplicate' => false, 'manual_check' => true, 'status' => self::PAY_ORDER_STATUS_MANUAL_CHECK];
+                $result = ['settled' => false, 'idempotent' => false, 'duplicate' => false, 'manual_check' => true, 'late_on_terminal_order' => true, 'status' => self::PAY_ORDER_STATUS_MANUAL_CHECK];
                 return;
             }
 
